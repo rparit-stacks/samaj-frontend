@@ -12,6 +12,7 @@ import { Camera } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { userApi } from "@/lib/api";
 import { ImageUploadField } from "@/components/ImageUploadField";
+import { useQueryClient } from "@tanstack/react-query";
 
 interface ChangeBackgroundDialogProps {
   open: boolean;
@@ -30,6 +31,7 @@ export function ChangeBackgroundDialog({
   const [url, setUrl] = useState(currentUrl || "");
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (open) setUrl(currentUrl || "");
@@ -39,7 +41,10 @@ export function ChangeBackgroundDialog({
     setSaving(true);
     try {
       const next = url.trim() || null;
-      await userApi.updateProfile({ coverImageUrl: next });
+      // Empty string clears the cover; null would leave it unchanged on the server.
+      await userApi.updateProfile({ coverImageUrl: next ?? "" });
+      void queryClient.invalidateQueries({ queryKey: ["profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["publicProfile"] });
       toast({ title: "Cover updated", description: "Your cover photo has been saved." });
       onUpdated?.(next);
       onOpenChange(false);

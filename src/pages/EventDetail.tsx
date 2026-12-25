@@ -19,6 +19,7 @@ import {
   Mail,
   Phone,
   User,
+  Pencil,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { eventsApi, userApi } from "@/lib/api";
@@ -26,12 +27,14 @@ import { useToast } from "@/hooks/use-toast";
 import { OptimizedImage } from "@/components/ui/optimized-image";
 import { ShareDialog } from "@/components/dialogs/ShareDialog";
 import { buildShareUrl } from "@/lib/shareLinks";
+import { ImageLightbox } from "@/components/ImageLightbox";
 
 export default function EventDetail() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [shareOpen, setShareOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const eventId = id ? parseInt(id, 10) : NaN;
   const shareUrl = buildShareUrl(`/events/${eventId}`);
 
@@ -103,16 +106,28 @@ export default function EventDetail() {
       })
     : "";
 
+  const galleryPhotos = event.photos && event.photos.length > 0 ? event.photos : event.imageUrl ? [event.imageUrl] : [];
+
   return (
     <AppLayout title={event.title}>
       <div className="p-4 md:p-6">
         <div className="max-w-4xl mx-auto space-y-6">
-          <Link to="/events">
-            <Button variant="ghost" size="sm" className="gap-2 -ml-2">
-              <ChevronLeft className="h-4 w-4" />
-              Back to Events
-            </Button>
-          </Link>
+          <div className="flex items-center justify-between gap-2">
+            <Link to="/events">
+              <Button variant="ghost" size="sm" className="gap-2 -ml-2">
+                <ChevronLeft className="h-4 w-4" />
+                Back to Events
+              </Button>
+            </Link>
+            {(event.canEdit || event.isOrganizer) && (
+              <Button asChild size="sm" variant="outline" className="gap-2">
+                <Link to={`/events/${event.id}/edit`}>
+                  <Pencil className="h-4 w-4" />
+                  Edit event
+                </Link>
+              </Button>
+            )}
+          </div>
 
           {/* Two–three column: When / What / Where */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -155,14 +170,56 @@ export default function EventDetail() {
             </Card>
           </div>
 
-          {/* Event image */}
-          {event.imageUrl && (
-            <div className="rounded-2xl overflow-hidden">
-              <OptimizedImage
-                src={event.imageUrl}
-                alt={event.title}
-                className="w-full h-48 md:h-72 object-cover"
-                showSkeleton
+          {/* Event photos */}
+          {galleryPhotos.length > 0 && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                className="block w-full rounded-2xl overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                aria-label="Open photo full screen"
+                onClick={() => setLightboxIndex(0)}
+              >
+                <OptimizedImage
+                  src={galleryPhotos[0]}
+                  alt={event.title}
+                  className="w-full h-48 md:h-72 object-cover cursor-zoom-in"
+                  showSkeleton
+                />
+              </button>
+              {galleryPhotos.length > 1 && (
+                <div className="grid grid-cols-4 gap-2">
+                  {galleryPhotos.slice(1).map((url, i) => (
+                    <button
+                      key={url + i}
+                      type="button"
+                      className="rounded-xl overflow-hidden aspect-video focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      aria-label={`Open photo ${i + 2} full screen`}
+                      onClick={() => setLightboxIndex(i + 1)}
+                    >
+                      <img src={url} alt={`${event.title} photo ${i + 2}`} loading="lazy" className="h-full w-full object-cover cursor-zoom-in" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              <ImageLightbox
+                images={galleryPhotos.map((url, i) => ({ url, alt: `${event.title} photo ${i + 1}` }))}
+                startIndex={lightboxIndex ?? 0}
+                open={lightboxIndex !== null}
+                onClose={() => setLightboxIndex(null)}
+              />
+            </div>
+          )}
+
+          {/* Event video */}
+          {event.videoUrl && (
+            <div className="rounded-2xl overflow-hidden bg-black">
+              <video
+                src={event.videoUrl}
+                controls
+                preload="metadata"
+                playsInline
+                poster={galleryPhotos[0]}
+                className="w-full max-h-[70vh]"
               />
             </div>
           )}

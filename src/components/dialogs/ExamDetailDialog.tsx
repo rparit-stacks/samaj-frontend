@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ShareDialog } from "@/components/dialogs/ShareDialog";
+import { ExamDocumentsList } from "@/components/dialogs/ExamDocumentsList";
 import {
   Dialog,
   DialogContent,
@@ -60,6 +63,7 @@ function daysUntil(iso: string | null): number | null {
 export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [shareOpen, setShareOpen] = useState(false);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -111,6 +115,7 @@ export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogP
   const isClosed = daysLeft !== null && daysLeft <= 0;
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[calc(100vw-1.25rem)] max-w-[calc(100vw-1.25rem)] sm:max-w-2xl sm:w-full max-h-[min(90vh,100dvh)] overflow-y-auto overflow-x-hidden p-4 pb-safe-bottom sm:p-6 rounded-xl sm:rounded-lg gap-0 sm:gap-4">
         {/* Header */}
@@ -198,6 +203,8 @@ export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogP
               </p>
             </div>
           )}
+
+          <ExamDocumentsList documents={exam.documents ?? []} />
 
           {/* Application Link */}
           {exam.applyUrl && (
@@ -318,7 +325,7 @@ export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogP
               </Button>
             </div>
 
-            <Button variant="outline" className="w-full">
+            <Button variant="outline" className="w-full" onClick={() => setShareOpen(true)}>
               <Share2 className="h-4 w-4 mr-2" />
               Share
             </Button>
@@ -326,5 +333,12 @@ export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogP
         </div>
       </DialogContent>
     </Dialog>
+    <ShareDialog
+      open={shareOpen}
+      onOpenChange={setShareOpen}
+      title={exam.title}
+      url={window.location.href}
+    />
+    </>
   );
 }

@@ -16,6 +16,8 @@ import {
   EyeOff,
   Calendar,
   HandCoins,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import {
   Card,
@@ -164,7 +166,7 @@ export default function AdminSettings() {
   });
 
   const createBannerMutation = useMutation({
-    mutationFn: (data: Omit<CmsMobileBannerDto, "id" | "createdAt" | "updatedAt" | "active">) =>
+    mutationFn: (data: Parameters<typeof adminSettingsApi.createBanner>[0]) =>
       adminSettingsApi.createBanner(data),
     onSuccess: () => {
       toast.success("Banner created");
@@ -250,8 +252,8 @@ export default function AdminSettings() {
 
   const handleSaveBanner = () => {
     if (!bannerForm) return;
-    if (!bannerForm.title || !bannerForm.imageUrl || !bannerForm.redirectType || !bannerForm.redirectTarget) {
-      toast.error("All banner fields are required");
+    if (!bannerForm.imageUrl) {
+      toast.error("Please upload a banner image");
       return;
     }
 
@@ -261,9 +263,13 @@ export default function AdminSettings() {
         data: bannerForm,
       });
     } else {
-      createBannerMutation.mutate(
-        bannerForm as Omit<CmsMobileBannerDto, "id" | "createdAt" | "updatedAt" | "active">
-      );
+      createBannerMutation.mutate({
+        title: bannerForm.title ?? "",
+        imageUrl: bannerForm.imageUrl,
+        redirectType: bannerForm.redirectType ?? "INTERNAL",
+        redirectTarget: bannerForm.redirectTarget ?? "",
+        displayOrder: bannerForm.displayOrder ?? 0,
+      });
     }
   };
 
@@ -273,13 +279,38 @@ export default function AdminSettings() {
     setBannerDialogOpen(true);
   };
 
+  const banners = settings?.cmsBanners ?? [];
+  const bannerLimitReached = banners.length >= 5;
+
+  const moveBanner = async (index: number, dir: -1 | 1) => {
+    const a = banners[index];
+    const b = banners[index + dir];
+    if (!a || !b) return;
+    // Make sure the two orders differ, then swap them.
+    const orderA = a.displayOrder;
+    const orderB = b.displayOrder === a.displayOrder ? a.displayOrder + dir : b.displayOrder;
+    try {
+      await adminSettingsApi.updateBanner(a.id, { displayOrder: orderB });
+      await adminSettingsApi.updateBanner(b.id, { displayOrder: orderA });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reorder");
+    }
+    qc.invalidateQueries({ queryKey: ["admin", "settings"] });
+    qc.invalidateQueries({ queryKey: ["banners", "active"] });
+  };
+
   const openBannerCreate = () => {
+    if (bannerLimitReached) {
+      toast.error("You can add at most 5 banners. Delete one first.");
+      return;
+    }
     setBannerForm({
       title: "",
       imageUrl: "",
       redirectType: "INTERNAL",
       redirectTarget: "",
-      displayOrder: (settings?.cmsBanners?.length ?? 0) + 1,
+      displayOrder:
+        (settings?.cmsBanners ?? []).reduce((m, b) => Math.max(m, b.displayOrder), 0) + 1,
     });
     setEditingBannerId(null);
     setBannerDialogOpen(true);
@@ -949,8 +980,11 @@ export default function AdminSettings() {
 
           {/* Banners Tab */}
           <TabsContent value="banners" className="space-y-4">
-            <div className="flex justify-end">
-              <Button onClick={openBannerCreate} className="gap-2">
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-slate-600">
+                Homepage banners: <span className="font-semibold">{banners.length} / 5</span>
+              </p>
+              <Button onClick={openBannerCreate} disabled={bannerLimitReached} className="gap-2">
                 <Plus className="h-4 w-4" />
                 Add Banner
               </Button>
@@ -958,7 +992,7 @@ export default function AdminSettings() {
 
             {settings?.cmsBanners && settings.cmsBanners.length > 0 ? (
               <div className="grid gap-4">
-                {settings.cmsBanners.map((banner) => (
+                {settings.cmsBanners.map((banner, idx) => (
                   <Card key={banner.id}>
                     <CardContent className="pt-6">
                       <div className="flex items-start gap-4">
@@ -970,18 +1004,45 @@ export default function AdminSettings() {
                           />
                         )}
                         <div className="flex-1">
-                          <h3 className="font-semibold">{banner.title}</h3>
+                          <h3 className="font-semibold">{banner.title || "(no title)"}</h3>
                           <p className="text-sm text-slate-600 mt-1">
-                            {banner.redirectType} → {banner.redirectTarget}
+                            {banner.redirectTarget
+                              ? `${banner.redirectType} → ${banner.redirectTarget}`
+                              : "No link"}
                           </p>
                           <div className="flex gap-2 mt-2">
                             <Badge variant={banner.active ? "default" : "secondary"}>
                               {banner.active ? "Active" : "Inactive"}
                             </Badge>
-                            <Badge variant="outline">Order: {banner.displayOrder}</Badge>
+                            <Badge variant="outline">#{idx + 1}</Badge>
                           </div>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={banner.active}
+                            onCheckedChange={(checked) =>
+                              updateBannerMutation.mutate({ id: banner.id, data: { active: checked } })
+                            }
+                            aria-label="Active"
+                          />
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={idx === 0}
+                            onClick={() => moveBanner(idx, -1)}
+                            aria-label="Move up"
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={idx === banners.length - 1}
+                            onClick={() => moveBanner(idx, 1)}
+                            aria-label="Move down"
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </Button>
                           <Button
                             variant="outline"
                             size="sm"
@@ -1047,7 +1108,7 @@ export default function AdminSettings() {
             {bannerForm && (
               <div className="space-y-4">
                 <div>
-                  <Label htmlFor="banner-title">Title *</Label>
+                  <Label htmlFor="banner-title">Title (optional)</Label>
                   <Input
                     id="banner-title"
                     value={bannerForm.title || ""}
@@ -1061,7 +1122,7 @@ export default function AdminSettings() {
 
                 <ImageUrlWithUpload
                   id="banner-image"
-                  label="Banner image"
+                  label="Banner image (upload or replace)"
                   value={bannerForm.imageUrl || ""}
                   onChange={(url) => setBannerForm({ ...bannerForm, imageUrl: url })}
                   folder="cms-banners"
@@ -1071,7 +1132,7 @@ export default function AdminSettings() {
 
                 <div className="grid md:grid-cols-2 gap-4">
                   <div>
-                    <Label htmlFor="banner-type">Redirect Type *</Label>
+                    <Label htmlFor="banner-type">Link type (optional)</Label>
                     <Select
                       value={bannerForm.redirectType}
                       onValueChange={(value) =>
@@ -1096,7 +1157,7 @@ export default function AdminSettings() {
                       {bannerForm.redirectType === "EXTERNAL"
                         ? "External URL"
                         : "Service Path"}{" "}
-                      *
+                      (optional)
                     </Label>
                     <Input
                       id="banner-target"
@@ -1117,21 +1178,6 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div>
-                  <Label htmlFor="banner-order">Display Order</Label>
-                  <Input
-                    id="banner-order"
-                    type="number"
-                    value={bannerForm.displayOrder || 0}
-                    onChange={(e) =>
-                      setBannerForm({
-                        ...bannerForm,
-                        displayOrder: parseInt(e.target.value),
-                      })
-                    }
-                    className="mt-1"
-                  />
-                </div>
               </div>
             )}
 

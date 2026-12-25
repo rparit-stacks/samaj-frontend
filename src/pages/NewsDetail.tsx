@@ -1,5 +1,8 @@
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { ShareDialog } from "@/components/dialogs/ShareDialog";
+import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -20,9 +23,40 @@ function formatDate(iso: string | null) {
   });
 }
 
+// Saved articles are kept on this device only (the server has no "saved news" feature).
+const SAVED_NEWS_KEY = "samaj.savedNews";
+
+function readSavedNews(): number[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SAVED_NEWS_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function NewsDetail() {
   const { id } = useParams();
   const numericId = id ? Number(id) : NaN;
+  const { toast } = useToast();
+  const [shareOpen, setShareOpen] = useState(false);
+  const [saved, setSaved] = useState(() => readSavedNews().includes(numericId));
+
+  useEffect(() => {
+    setSaved(readSavedNews().includes(numericId));
+  }, [numericId]);
+
+  const toggleSaved = () => {
+    const current = readSavedNews();
+    const next = saved ? current.filter((n) => n !== numericId) : [...current, numericId];
+    try {
+      localStorage.setItem(SAVED_NEWS_KEY, JSON.stringify(next));
+    } catch {
+      // Storage blocked (private mode): still flip the button so it reflects the tap.
+    }
+    setSaved(!saved);
+    toast({ title: saved ? "Removed from saved" : "Saved on this device" });
+  };
 
   const { data: news, isLoading } = useQuery({
     queryKey: ["news", "detail", numericId],
@@ -92,15 +126,27 @@ export default function NewsDetail() {
 
               {/* Actions */}
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" className="gap-2">
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => setShareOpen(true)}>
                   <Share2 className="h-4 w-4" />
                   Share
                 </Button>
-                <Button variant="outline" size="sm" className="gap-2">
-                  <Bookmark className="h-4 w-4" />
-                  Save
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2"
+                  aria-pressed={saved}
+                  onClick={toggleSaved}
+                >
+                  <Bookmark className={saved ? "h-4 w-4 fill-current" : "h-4 w-4"} />
+                  {saved ? "Saved" : "Save"}
                 </Button>
               </div>
+              <ShareDialog
+                open={shareOpen}
+                onOpenChange={setShareOpen}
+                title={news.title}
+                url={window.location.href}
+              />
 
               <Separator />
 

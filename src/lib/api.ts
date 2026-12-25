@@ -1014,6 +1014,20 @@ export const userApi = {
       body: JSON.stringify(body),
     }),
 
+  getEducation: () => api<EducationEntry[]>("/api/v1/users/me/education"),
+  addEducation: (body: EducationInput) =>
+    api<EducationEntry>("/api/v1/users/me/education", { method: "POST", body: JSON.stringify(body) }),
+  updateEducation: (id: string, body: EducationInput) =>
+    api<EducationEntry>(`/api/v1/users/me/education/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteEducation: (id: string) => api<void>(`/api/v1/users/me/education/${id}`, { method: "DELETE" }),
+
+  getExamInterests: () => api<ExamInterestEntry[]>("/api/v1/users/me/exam-interests"),
+  addExamInterest: (body: ExamInterestInput) =>
+    api<ExamInterestEntry>("/api/v1/users/me/exam-interests", { method: "POST", body: JSON.stringify(body) }),
+  updateExamInterest: (id: string, body: ExamInterestInput) =>
+    api<ExamInterestEntry>(`/api/v1/users/me/exam-interests/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteExamInterest: (id: string) => api<void>(`/api/v1/users/me/exam-interests/${id}`, { method: "DELETE" }),
+
   getFamily: () => api<FamilyMember[]>("/api/v1/users/me/family"),
   addFamilyMember: (body: FamilyMemberInput) =>
     api<FamilyMember>("/api/v1/users/me/family", {
@@ -1772,6 +1786,9 @@ export interface EventItem {
   notGoingCount: number;
   currentUserRsvpStatus: string | null;
   createdAt: string;
+  /** Ordered event photos (max 5, first is the cover). */
+  photos?: string[];
+  videoUrl?: string | null;
 }
 
 export interface EventAttendeeInfo {
@@ -1787,6 +1804,21 @@ export interface EventDetailItem extends EventItem {
   schedule: EventScheduleItem[];
   goingAttendees: EventAttendeeInfo[];
   isOrganizer: boolean;
+  /** True for the organizer and for admins/moderators. */
+  canEdit?: boolean;
+}
+
+export interface EventUpdateBody {
+  title: string;
+  type: string;
+  date: string;
+  time?: string;
+  location: string;
+  description?: string;
+  schedule?: EventScheduleItem[];
+  /** Full replacement of the photo list (max 5). Omit to leave media unchanged. */
+  photos?: string[];
+  videoUrl?: string;
 }
 
 export interface EventAnalyticsItem {
@@ -1820,9 +1852,16 @@ export const eventsApi = {
     organizerDisplayName?: string;
     organizerPhotoUrl?: string;
     schedule?: EventScheduleItem[];
+    photos?: string[];
+    videoUrl?: string;
   }) =>
     api<EventItem>("/api/v1/events", {
       method: "POST",
+      body: JSON.stringify(body),
+    }),
+  update: (id: number, body: EventUpdateBody) =>
+    api<EventItem>(`/api/v1/events/${id}`, {
+      method: "PUT",
       body: JSON.stringify(body),
     }),
   rsvp: (eventId: number, body: { status: string; displayName?: string; photoUrl?: string }) =>
@@ -1859,6 +1898,11 @@ export const adminEventsApi = {
   }) =>
     adminApi<EventItem>("/api/v1/events", {
       method: "POST",
+      body: JSON.stringify(body),
+    }),
+  update: (id: number, body: EventUpdateBody) =>
+    adminApi<EventItem>(`/admin/events/${id}`, {
+      method: "PUT",
       body: JSON.stringify(body),
     }),
   getAnalytics: (eventId: number) =>
@@ -2069,9 +2113,32 @@ export interface UserProfile {
   coverImageUrl?: string | null;
   email?: string | null;
   phone?: string | null;
+  whatsappNumber?: string | null;
   bloodGroup?: string | null;
   status?: string | null;
 }
+
+export interface EducationEntry {
+  id: string;
+  level: string;
+  degree: string;
+  fieldOfStudy?: string | null;
+  institution?: string | null;
+  yearOfPassing?: number | null;
+  grade?: string | null;
+}
+
+export type EducationInput = Omit<EducationEntry, "id">;
+
+export interface ExamInterestEntry {
+  id: string;
+  examId?: string | null;
+  examName: string;
+  targetYear?: number | null;
+  status: "PREPARING" | "INTERESTED";
+}
+
+export type ExamInterestInput = Omit<ExamInterestEntry, "id">;
 
 export interface FamilyMember {
   id: string;
@@ -2281,8 +2348,19 @@ export const suggestionsApi = {
   getMine: (id: string) => api<SuggestionDto>(`/api/v1/suggestions/${encodeURIComponent(id)}`),
 };
 
+export interface ExamDocumentDto {
+  id: string;
+  title: string;
+  url: string;
+  fileName: string;
+  sizeBytes: number | null;
+}
+
 // Exams API — backend: /api/v1/exams (+ /saved, /alerts, /{id}/save, /{id}/alert).
 export interface ExamDto {
+  /** PDF attachments (present on list and detail responses) */
+  documents?: ExamDocumentDto[];
+  documentCount?: number;
   id: string;
   title: string;
   description: string;
@@ -2343,6 +2421,8 @@ export const bannersApi = {
 };
 
 export interface AdminExamDto {
+  documents?: ExamDocumentDto[];
+  documentCount?: number;
   id: string;
   title: string;
   description: string;
@@ -2391,6 +2471,22 @@ export const adminExamApi = {
     }),
   delete: (id: string) =>
     adminApi<void>(`/admin/exam/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  listDocuments: (id: string) =>
+    adminApi<ExamDocumentDto[]>(`/admin/exam/${encodeURIComponent(id)}/documents`),
+  addDocument: (id: string, body: { title: string; url: string; fileName: string; sizeBytes?: number }) =>
+    adminApi<ExamDocumentDto>(`/admin/exam/${encodeURIComponent(id)}/documents`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  renameDocument: (id: string, docId: string, title: string) =>
+    adminApi<ExamDocumentDto>(
+      `/admin/exam/${encodeURIComponent(id)}/documents/${encodeURIComponent(docId)}`,
+      { method: "PUT", body: JSON.stringify({ title }) },
+    ),
+  deleteDocument: (id: string, docId: string) =>
+    adminApi<void>(`/admin/exam/${encodeURIComponent(id)}/documents/${encodeURIComponent(docId)}`, {
+      method: "DELETE",
+    }),
 };
 
 // --- Matrimony module (dedicated profiles, interests, in-module chat) ---
@@ -3105,7 +3201,7 @@ export const adminSettingsApi = {
   listBanners: () =>
     adminApi<CmsMobileBannerDto[]>("/admin/settings/cms/banners"),
 
-  createBanner: (data: Omit<CmsMobileBannerDto, "id" | "createdAt" | "updatedAt" | "active">) =>
+  createBanner: (data: Partial<Omit<CmsMobileBannerDto, "id" | "createdAt" | "updatedAt" | "active">> & { imageUrl: string }) =>
     adminApi<CmsMobileBannerDto>("/admin/settings/cms/banners", {
       method: "POST",
       body: JSON.stringify(data),

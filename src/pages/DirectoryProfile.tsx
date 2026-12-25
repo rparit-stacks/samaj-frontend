@@ -14,8 +14,12 @@ import {
   Link as LinkIcon,
   Briefcase,
   Droplets,
+  Lock,
 } from "lucide-react";
 import { openAction } from "@/lib/directoryActions";
+import { ContactActions, resolveContacts } from "@/components/directory/ContactActions";
+import { RequestContactDialog } from "@/components/dialogs/RequestContactDialog";
+import { useState } from "react";
 import { directoryApi } from "@/lib/api";
 
 function getInitials(name: string): string {
@@ -34,6 +38,7 @@ function getActionIcon(type: string) {
 
 export default function DirectoryProfile() {
   const { id } = useParams<{ id: string }>();
+  const [requestOpen, setRequestOpen] = useState(false);
 
   const { data: profile, isLoading, isError, error } = useQuery({
     queryKey: ["directory", "profile", id],
@@ -78,6 +83,11 @@ export default function DirectoryProfile() {
 
   const displayName = profile.fullName || "Member";
   const initials = getInitials(displayName);
+  const contacts = resolveContacts(profile.actions, { phone: profile.phone, email: profile.email });
+  const hasContact = !!(contacts.phone || contacts.whatsapp || contacts.email);
+  const extraActions = profile.actions.filter(
+    (a) => !["CALL", "WHATSAPP", "EMAIL"].includes((a.type ?? "").toUpperCase()),
+  );
 
   return (
     <AppLayout title={displayName}>
@@ -134,34 +144,46 @@ export default function DirectoryProfile() {
             </Card>
           )}
 
-          {/* Contact info */}
-          {(profile.phone || profile.email) && (
-            <Card className="border-0 shadow-card">
-              <CardContent className="py-4 space-y-2">
-                {profile.phone && (
-                  <div className="flex items-center gap-3 text-sm">
-                    <Phone className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <a href={`tel:${profile.phone}`} className="text-primary hover:underline">{profile.phone}</a>
-                  </div>
-                )}
-                {profile.email && (
-                  <div className="flex items-center gap-3 text-sm">
-                    <Mail className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <a href={`mailto:${profile.email}`} className="text-primary hover:underline">{profile.email}</a>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
+          {/* Contact: Call / WhatsApp / Email (only what the member allows) */}
+          <Card className="border-0 shadow-card">
+            <CardContent className="py-4 space-y-3">
+              {hasContact ? (
+                <>
+                  <ContactActions contacts={contacts} variant="full" />
+                  {contacts.phone && (
+                    <p className="text-sm text-muted-foreground">{contacts.phone}</p>
+                  )}
+                  {contacts.email && (
+                    <p className="text-sm text-muted-foreground break-all">{contacts.email}</p>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <p className="text-sm text-muted-foreground flex items-center gap-1.5">
+                    <Lock className="h-4 w-4" /> Contact details are private.
+                  </p>
+                  <Button type="button" className="min-h-11" onClick={() => setRequestOpen(true)}>
+                    Request contact
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <RequestContactDialog
+            open={requestOpen}
+            onOpenChange={setRequestOpen}
+            targetUserId={profile.userId}
+            targetName={displayName}
+          />
 
           {/* Dynamic action buttons */}
-          {profile.actions.length > 0 && (
+          {extraActions.length > 0 && (
             <div className="space-y-2">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide px-1">
-                Quick Actions
+                More Links
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {profile.actions.map((action, i) => (
+                {extraActions.map((action, i) => (
                   <Button
                     key={i}
                     type="button"

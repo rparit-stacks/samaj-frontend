@@ -1,7 +1,7 @@
 import type { DirectoryActionDto } from "@/lib/api";
 
 /** Normalises an Indian phone number to the international form wa.me expects. */
-function toWhatsAppNumber(raw: string): string {
+export function toWhatsAppNumber(raw: string): string {
   const d = raw.replace(/\D/g, "");
   if (d.length === 10) return `91${d}`;
   if (d.startsWith("0") && d.length === 11) return `91${d.slice(1)}`;

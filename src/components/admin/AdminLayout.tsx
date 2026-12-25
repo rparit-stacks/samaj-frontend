@@ -20,15 +20,17 @@ import { isAdminKycEnabled } from "@/lib/featureFlags";
 import { adminSystemApi, clearAdminTokensClientSide, startAdminSessionKeepAlive } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { BrandLogo } from "@/components/BrandLogo";
+import { useToast } from "@/hooks/use-toast";
 
-const sidebarItemsAll = [
+const sidebarItemsAll: Array<{ to: string; icon: typeof LayoutDashboard; label: string; badge?: number }> = [
   { to: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/admin/users", icon: Users, label: "User Management" },
   { to: "/admin/kyc", icon: Shield, label: "KYC Verification" },
   { to: "/admin/content", icon: FileText, label: "News & Content" },
   { to: "/admin/directory", icon: Users, label: "Directory" },
   { to: "/admin/events", icon: Calendar, label: "Events" },
-  { to: "/admin/emergency", icon: AlertTriangle, label: "Emergency", badge: 3 },
+  // Note: no hard-coded badge here; a fixed "3" would always show even with no open emergencies.
+  { to: "/admin/emergency", icon: AlertTriangle, label: "Emergency" },
   { to: "/admin/community", icon: MessageSquare, label: "Community Posts" },
   { to: "/admin/gallery", icon: Image, label: "Gallery" },
   { to: "/admin/documents", icon: FileText, label: "Documents" },
@@ -56,6 +58,7 @@ interface AdminLayoutProps {
 export function AdminLayout({ children }: AdminLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const { data: me, isPending: meLoading } = useQuery({
@@ -208,9 +211,18 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             {/* Right Side */}
             <div className="flex items-center gap-4">
               {/* Notifications */}
-              <button className="relative p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900">
+              <button
+                type="button"
+                aria-label="Notifications"
+                className="relative p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                onClick={() =>
+                  toast({
+                    title: "Notifications",
+                    description: "No new admin notifications. Pending items are shown on each section's page.",
+                  })
+                }
+              >
                 <Bell className="h-5 w-5" />
-                <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
               </button>
 
               {/* Profile Dropdown */}

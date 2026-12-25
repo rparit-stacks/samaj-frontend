@@ -419,6 +419,11 @@ export default function Exams() {
                                   >
                                     {exam.type}
                                   </Badge>
+                                  {(exam.documentCount ?? 0) > 0 && (
+                                    <Badge variant="outline" className="text-[10px] sm:text-xs">
+                                      PDF{(exam.documentCount ?? 0) > 1 ? ` x${exam.documentCount}` : ""}
+                                    </Badge>
+                                  )}
                                   {exam.expired && (
                                     <Badge className="bg-red-100 text-red-700 text-xs">Expired</Badge>
                                   )}

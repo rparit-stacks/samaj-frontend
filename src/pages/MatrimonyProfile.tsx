@@ -115,7 +115,7 @@ export default function MatrimonyProfile() {
   });
 
   const moreProfiles = (moreProfilesPage?.content ?? []).filter(
-    (p) => p.id !== id && p.status === "ACTIVE",
+    (p) => p.id !== id,
   );
 
   const activeFromId = summary?.profiles.find((p) => p.status === "ACTIVE")?.id ?? "";

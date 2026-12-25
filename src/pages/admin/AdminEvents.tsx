@@ -9,6 +9,7 @@ import {
   Users,
   Clock,
   BarChart3,
+  Pencil,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -150,6 +151,11 @@ export default function AdminEvents() {
                           onClick={() => setDetailId(event.id)}
                         >
                           <Eye className="h-4 w-4 mr-2" /> View details
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild className="text-slate-800 focus:bg-slate-100">
+                          <Link to={`/events/${event.id}/edit`}>
+                            <Pencil className="h-4 w-4 mr-2" /> Edit event
+                          </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           className="text-slate-800 focus:bg-slate-100"
@@ -304,7 +310,7 @@ export default function AdminEvents() {
                     <ul className="space-y-1 list-disc pl-5">
                       {detail.schedule.map((s, idx) => (
                         <li key={idx}>
-                          <span className="font-medium">{s.label}</span>
+                          <span className="font-medium">{s.activity}</span>
                           {s.time ? ` — ${s.time}` : null}
                         </li>
                       ))}

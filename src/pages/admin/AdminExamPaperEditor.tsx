@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Separator } from "@/components/ui/separator";
 import { adminExamApi, type AdminExamCreateRequest } from "@/lib/api";
+import { AdminExamDocuments } from "@/components/admin/AdminExamDocuments";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { validateExamPaper } from "@/lib/examPaperZod";
@@ -556,6 +557,16 @@ export default function AdminExamPaperEditor() {
               </div>
             </CardContent>
           </Card>
+
+          <div className="lg:col-span-5">
+            {isNew ? (
+              <p className="text-sm text-slate-500 rounded-lg border border-dashed p-3">
+                Save the exam first, then edit it to attach PDF documents.
+              </p>
+            ) : (
+              <AdminExamDocuments examId={examId!} />
+            )}
+          </div>
 
           <Card className="lg:col-span-3 border-slate-200 shadow-sm">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">

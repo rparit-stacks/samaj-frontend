@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { EditProfileDialog } from "@/components/dialogs/EditProfileDialog";
+import { ProfileQualifications } from "@/components/profile/ProfileQualifications";
 import { RequestContactDialog } from "@/components/dialogs/RequestContactDialog";
 import { ChangeBackgroundDialog } from "@/components/dialogs/ChangeBackgroundDialog";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
@@ -499,6 +500,8 @@ export default function MemberDetail() {
               )}
             </div>
           </div>
+
+          {isOwner && <ProfileQualifications />}
 
           {/* Tabs — Instagram underline vibe */}
           <Tabs defaultValue="posts" className="w-full">
