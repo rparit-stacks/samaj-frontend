@@ -1,88 +1,82 @@
-import { useState, useMemo } from "react";
-import {
-  Search,
-  Trash2,
-  Edit2,
-  Check,
-  X,
-  Loader2,
-  MoreVertical,
-  Shield,
-  ShieldAlert,
-  Eye,
-  EyeOff,
-  Users,
-  User,
-} from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { AdminLayout } from "@/components/admin/AdminLayout";
-import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  adminMatrimonyApi,
-  type AdminMatrimonyProfileDto,
-  type AdminMatrimonyProfileDetailDto,
-} from "@/lib/api";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useToast } from "@/hooks/use-toast";
+import { Eye, EyeOff, Heart, Loader2, ShieldCheck, ShieldOff, SlidersHorizontal, Users, Image as ImageIcon } from "lucide-react";
+import { toast } from "sonner";
+import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminPageHeader, AdminFilterBar, AdminListSkeleton, AdminStatsSkeleton, StatusChip, type ChipTone } from "@/components/admin/kit";
+import { MatrimonyAdminNav, MatrimonyPager } from "@/components/admin/MatrimonyAdminNav";
+import { ResponsiveSheet } from "@/components/emergency/ResponsiveSheet";
+import { ImageLightbox } from "@/components/ImageLightbox";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-
-function formatDate(iso: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-}
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatCard } from "@/components/ui/stat-card";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { adminMatrimonyApi, type AdminMatrimonyProfileDto } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
 
 /** Radix Select forbids `value=""`; use this for "no filter" options. */
 const FILTER_ALL = "__all__";
 
-function calculateAge(dateOfBirth: string): number {
+function formatDate(iso?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function calculateAge(dob?: string): number | null {
+  if (!dob) return null;
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return null;
   const today = new Date();
-  const birth = new Date(dateOfBirth);
   let age = today.getFullYear() - birth.getFullYear();
-  const monthDiff = today.getMonth() - birth.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-    age--;
-  }
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
   return age;
+}
+
+const statusTone = (s?: string): ChipTone => {
+  switch (s?.toUpperCase()) {
+    case "ACTIVE": return "success";
+    case "DRAFT": return "warning";
+    case "PAUSED": return "danger";
+    default: return "neutral";
+  }
+};
+const titleCase = (s?: string) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : "");
+
+function FilterSelect({ label, value, onChange, children, placeholder }: {
+  label: string; value: string; onChange: (v: string) => void; children: React.ReactNode; placeholder: string;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label={label}><SelectValue placeholder={placeholder} /></SelectTrigger>
+        <SelectContent>{children}</SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value?: string | number | null }) {
+  if (value === undefined || value === null || value === "") return null;
+  return (
+    <div>
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="text-sm text-foreground">{value}</p>
+    </div>
+  );
 }
 
 export default function AdminMatrimonyProfiles() {
   const queryClient = useQueryClient();
-  const { toast } = useToast();
+  const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -90,24 +84,19 @@ export default function AdminMatrimonyProfiles() {
   const [genderFilter, setGenderFilter] = useState(FILTER_ALL);
   const [verifiedFilter, setVerifiedFilter] = useState(FILTER_ALL);
   const [visibleFilter, setVisibleFilter] = useState(FILTER_ALL);
-  const [detailProfile, setDetailProfile] = useState<AdminMatrimonyProfileDetailDto | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [profileToDelete, setProfileToDelete] = useState<string | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<number | null>(null);
 
-  const { data: profiles, isLoading } = useQuery({
-    queryKey: [
-      "admin",
-      "matrimony",
-      "profiles",
-      page,
-      searchQuery,
-      statusFilter,
-      genderFilter,
-      verifiedFilter,
-      visibleFilter,
-    ],
+  const activeFilterCount = [statusFilter, genderFilter, verifiedFilter, visibleFilter].filter((v) => v !== FILTER_ALL).length;
+  const resetFilters = () => {
+    setSearchQuery(""); setStatusFilter(FILTER_ALL); setGenderFilter(FILTER_ALL);
+    setVerifiedFilter(FILTER_ALL); setVisibleFilter(FILTER_ALL); setPage(0);
+  };
+
+  const profilesQ = useQuery({
+    queryKey: ["admin", "matrimony", "profiles", page, searchQuery, statusFilter, genderFilter, verifiedFilter, visibleFilter],
     queryFn: () =>
       adminMatrimonyApi.listProfiles({
         page,
@@ -119,436 +108,255 @@ export default function AdminMatrimonyProfiles() {
         visibleInSearch: visibleFilter === "visible" ? true : visibleFilter === "hidden" ? false : undefined,
       }),
   });
+  const profiles = profilesQ.data;
 
-  const stats = useMemo(() => {
-    return {
-      total: profiles?.totalElements ?? 0,
-      pages: profiles?.totalPages ?? 0,
-      current: profiles?.number ?? 0,
-    };
-  }, [profiles]);
+  // Platform-wide totals (the list only holds one page, so counting it would be misleading).
+  const analyticsQ = useQuery({
+    queryKey: ["admin", "matrimony", "analytics"],
+    queryFn: () => adminMatrimonyApi.getAnalytics(),
+  });
 
   const verifyMutation = useMutation({
     mutationFn: (profileId: string) => adminMatrimonyApi.verifyProfile(profileId),
-    onMutate: (profileId) => setActingId(profileId),
+    onMutate: (id) => setActingId(id),
     onSettled: () => setActingId(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "matrimony", "profiles"] });
-      toast({ title: "Profile verification toggled" });
+      queryClient.invalidateQueries({ queryKey: ["admin", "matrimony", "analytics"] });
+      toast.success("Verification updated");
     },
-    onError: (err) => {
-      toast({
-        title: "Failed",
-        description: err instanceof Error ? err.message : "Try again",
-        variant: "destructive",
-      });
-    },
+    onError: (err) => toast.error(friendlyErrorText(err)),
   });
 
   const visibilityMutation = useMutation({
     mutationFn: (profileId: string) => adminMatrimonyApi.toggleVisibility(profileId),
-    onMutate: (profileId) => setActingId(profileId),
+    onMutate: (id) => setActingId(id),
     onSettled: () => setActingId(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "matrimony", "profiles"] });
-      toast({ title: "Profile visibility toggled" });
+      queryClient.invalidateQueries({ queryKey: ["admin", "matrimony", "analytics"] });
+      toast.success("Visibility updated");
     },
-    onError: (err) => {
-      toast({
-        title: "Failed",
-        description: err instanceof Error ? err.message : "Try again",
-        variant: "destructive",
+    onError: (err) => toast.error(friendlyErrorText(err)),
+  });
+
+  const detailQ = useQuery({
+    queryKey: ["admin", "matrimony", "profile", detailId],
+    queryFn: () => adminMatrimonyApi.getProfile(detailId as string),
+    enabled: !!detailId,
+  });
+  const detail = detailQ.data;
+
+  const toggleVerify = async (p: AdminMatrimonyProfileDto) => {
+    if (p.verified) {
+      const ok = await confirm({
+        title: "Remove verification?",
+        description: `${p.displayName} will no longer show the verified badge.`,
+        confirmLabel: "Unverify",
+        destructive: true,
       });
-    },
-  });
-
-  const detailMutation = useQuery({
-    queryKey: ["admin", "matrimony", "profile", detailProfile?.id],
-    queryFn: () => detailProfile?.id ? adminMatrimonyApi.getProfile(detailProfile.id) : null,
-    enabled: !!detailProfile?.id && detailOpen,
-  });
-
-  const openDetail = async (profile: AdminMatrimonyProfileDto) => {
-    setDetailProfile(profile as any);
-    setDetailOpen(true);
-  };
-
-  const handleDeleteProfile = (profileId: string) => {
-    setProfileToDelete(profileId);
-    setDeleteDialogOpen(true);
-  };
-
-  const statusBadgeColor = (status: string) => {
-    switch (status?.toUpperCase()) {
-      case "ACTIVE":
-        return "bg-green-100 text-green-800";
-      case "DRAFT":
-        return "bg-yellow-100 text-yellow-800";
-      case "PAUSED":
-        return "bg-orange-100 text-orange-800";
-      default:
-        return "bg-slate-100 text-slate-800";
+      if (!ok) return;
     }
+    verifyMutation.mutate(p.id);
   };
+
+  const toggleVisibility = async (p: AdminMatrimonyProfileDto) => {
+    if (p.visibleInSearch) {
+      const ok = await confirm({
+        title: "Hide from search?",
+        description: `${p.displayName} will not appear in matrimony search until shown again.`,
+        confirmLabel: "Hide",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    visibilityMutation.mutate(p.id);
+  };
+
+  const a = analyticsQ.data;
+  const list = profiles?.content ?? [];
+  const hasFilters = !!searchQuery || activeFilterCount > 0;
 
   return (
     <AdminLayout>
-      <div className="mx-auto max-w-7xl space-y-6 pb-10">
-        {/* Header */}
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Matrimony profiles</h1>
-          <p className="text-slate-600 mt-1">
-            Manage, verify, and moderate matrimony profiles. Monitor profile quality and ensure community safety.
-          </p>
-        </div>
+      <AdminPageHeader
+        title="Matrimony"
+        description="Review, verify and moderate matrimony profiles."
+      />
+      <MatrimonyAdminNav />
 
-        {/* Stats */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Card className="border-slate-200">
-            <CardContent className="pt-4 pb-4 flex items-center gap-3">
-              <Users className="h-5 w-5 text-blue-600" />
-              <div>
-                <p className="text-xs text-slate-500 font-medium">TOTAL PROFILES</p>
-                <p className="text-lg font-bold text-slate-900">{stats.total}</p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border-slate-200">
-            <CardContent className="pt-4 pb-4 flex items-center gap-3">
-              <Shield className="h-5 w-5 text-green-600" />
-              <div>
-                <p className="text-xs text-slate-500 font-medium">VERIFIED</p>
-                <p className="text-lg font-bold text-slate-900">
-                  {profiles?.content.filter((p) => p.verified).length ?? 0}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border-slate-200">
-            <CardContent className="pt-4 pb-4 flex items-center gap-3">
-              <Eye className="h-5 w-5 text-purple-600" />
-              <div>
-                <p className="text-xs text-slate-500 font-medium">ACTIVE</p>
-                <p className="text-lg font-bold text-slate-900">
-                  {profiles?.content.filter((p) => p.profileStatus === "ACTIVE").length ?? 0}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+      {analyticsQ.isLoading ? (
+        <div className="mb-5"><AdminStatsSkeleton count={3} /></div>
+      ) : a ? (
+        <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatCard title="Total profiles" value={a.totalProfiles.toLocaleString()} icon={Users} />
+          <StatCard title="Verified" value={a.verifiedProfiles.toLocaleString()} icon={ShieldCheck} />
+          <StatCard title="Active" value={a.activeProfiles.toLocaleString()} icon={Heart} />
         </div>
+      ) : null}
 
-        {/* Filters */}
-        <Card className="border-slate-200">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Filters</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="flex-1">
-                <Label className="text-xs font-medium text-slate-600 mb-1.5 block">Search name/email</Label>
-                <Input
-                  placeholder="Display name or email..."
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setPage(0);
-                  }}
-                  className="h-9"
-                />
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs font-medium text-slate-600 mb-1.5 block">Status</Label>
-                <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(0); }}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="All statuses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={FILTER_ALL}>All statuses</SelectItem>
-                    <SelectItem value="ACTIVE">Active</SelectItem>
-                    <SelectItem value="DRAFT">Draft</SelectItem>
-                    <SelectItem value="PAUSED">Paused</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs font-medium text-slate-600 mb-1.5 block">Gender</Label>
-                <Select value={genderFilter} onValueChange={(v) => { setGenderFilter(v); setPage(0); }}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="All genders" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={FILTER_ALL}>All genders</SelectItem>
-                    <SelectItem value="MALE">Male</SelectItem>
-                    <SelectItem value="FEMALE">Female</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs font-medium text-slate-600 mb-1.5 block">Verification</Label>
-                <Select value={verifiedFilter} onValueChange={(v) => { setVerifiedFilter(v); setPage(0); }}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="All" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={FILTER_ALL}>All</SelectItem>
-                    <SelectItem value="verified">Verified</SelectItem>
-                    <SelectItem value="unverified">Unverified</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs font-medium text-slate-600 mb-1.5 block">Visibility</Label>
-                <Select value={visibleFilter} onValueChange={(v) => { setVisibleFilter(v); setPage(0); }}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="All" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={FILTER_ALL}>All</SelectItem>
-                    <SelectItem value="visible">Visible</SelectItem>
-                    <SelectItem value="hidden">Hidden</SelectItem>
-                  </SelectContent>
-                </Select>
+      <AdminFilterBar search={searchQuery} onSearchChange={(v) => { setSearchQuery(v); setPage(0); }} searchPlaceholder="Search by name or email">
+        <Button
+          type="button"
+          variant="outline"
+          className="press min-h-11"
+          aria-expanded={showFilters}
+          onClick={() => setShowFilters((s) => !s)}
+        >
+          <SlidersHorizontal className="mr-2 h-4 w-4" aria-hidden />
+          Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+        </Button>
+      </AdminFilterBar>
+
+      {showFilters && (
+        <div className="mb-4 grid grid-cols-2 gap-3 rounded-2xl border border-border bg-card p-4 lg:grid-cols-4">
+          <FilterSelect label="Status" placeholder="All statuses" value={statusFilter} onChange={(v) => { setStatusFilter(v); setPage(0); }}>
+            <SelectItem value={FILTER_ALL}>All statuses</SelectItem>
+            <SelectItem value="ACTIVE">Active</SelectItem>
+            <SelectItem value="DRAFT">Draft</SelectItem>
+            <SelectItem value="PAUSED">Paused</SelectItem>
+          </FilterSelect>
+          <FilterSelect label="Gender" placeholder="All genders" value={genderFilter} onChange={(v) => { setGenderFilter(v); setPage(0); }}>
+            <SelectItem value={FILTER_ALL}>All genders</SelectItem>
+            <SelectItem value="MALE">Male</SelectItem>
+            <SelectItem value="FEMALE">Female</SelectItem>
+          </FilterSelect>
+          <FilterSelect label="Verification" placeholder="All" value={verifiedFilter} onChange={(v) => { setVerifiedFilter(v); setPage(0); }}>
+            <SelectItem value={FILTER_ALL}>All</SelectItem>
+            <SelectItem value="verified">Verified</SelectItem>
+            <SelectItem value="unverified">Unverified</SelectItem>
+          </FilterSelect>
+          <FilterSelect label="Visibility" placeholder="All" value={visibleFilter} onChange={(v) => { setVisibleFilter(v); setPage(0); }}>
+            <SelectItem value={FILTER_ALL}>All</SelectItem>
+            <SelectItem value="visible">Visible in search</SelectItem>
+            <SelectItem value="hidden">Hidden</SelectItem>
+          </FilterSelect>
+        </div>
+      )}
+
+      {profilesQ.isLoading ? (
+        <AdminListSkeleton rows={6} />
+      ) : profilesQ.isError ? (
+        <ErrorState error={profilesQ.error} onRetry={() => profilesQ.refetch()} retrying={profilesQ.isRefetching} />
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon="heart"
+          title={hasFilters ? "No profiles match" : "No matrimony profiles yet"}
+          description={hasFilters ? "Try different search words or clear the filters." : "Profiles appear here once members create them."}
+          action={hasFilters ? { label: "Clear filters", onClick: resetFilters } : undefined}
+        />
+      ) : (
+        <>
+          <p className="mb-3 text-sm text-muted-foreground">{profiles?.totalElements ?? list.length} profiles</p>
+          <ul className="space-y-3">
+            {list.map((p, i) => {
+              const busy = actingId === p.id;
+              const meta = [p.age ? `${p.age} yrs` : "", titleCase(p.gender), [p.city, p.state].filter(Boolean).join(", ")].filter(Boolean);
+              return (
+                <li key={p.id} className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm" style={{ "--i": Math.min(i, 8) } as React.CSSProperties}>
+                  <div className="flex items-start justify-between gap-3">
+                    <button type="button" onClick={() => setDetailId(p.id)} className="press min-w-0 flex-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <p className="flex items-center gap-1.5 truncate text-base font-semibold text-foreground">
+                        <span className="truncate">{p.displayName}</span>
+                        {p.verified && <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-label="Verified" />}
+                      </p>
+                      {meta.length > 0 && <p className="mt-0.5 text-sm text-muted-foreground">{meta.join(" · ")}</p>}
+                      {p.ownerEmail && <p className="truncate text-sm text-muted-foreground">{p.ownerEmail}</p>}
+                    </button>
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <StatusChip label={titleCase(p.profileStatus) || "Unknown"} tone={statusTone(p.profileStatus)} />
+                      {!p.visibleInSearch && <StatusChip label="Hidden" tone="neutral" />}
+                    </div>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <Button variant="outline" className="press min-h-11 px-2" onClick={() => setDetailId(p.id)}>
+                      Details
+                    </Button>
+                    <Button variant="outline" className="press min-h-11 px-2" disabled={busy} onClick={() => toggleVerify(p)}>
+                      {busy && verifyMutation.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden /> : p.verified ? <ShieldOff className="mr-1 h-4 w-4" aria-hidden /> : <ShieldCheck className="mr-1 h-4 w-4" aria-hidden />}
+                      {p.verified ? "Unverify" : "Verify"}
+                    </Button>
+                    <Button variant="outline" className="press min-h-11 px-2" disabled={busy} onClick={() => toggleVisibility(p)}>
+                      {busy && visibilityMutation.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden /> : p.visibleInSearch ? <EyeOff className="mr-1 h-4 w-4" aria-hidden /> : <Eye className="mr-1 h-4 w-4" aria-hidden />}
+                      {p.visibleInSearch ? "Hide" : "Show"}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <MatrimonyPager page={page} totalPages={profiles?.totalPages} onChange={setPage} />
+        </>
+      )}
+
+      <ResponsiveSheet open={!!detailId} onOpenChange={(o) => { if (!o) { setDetailId(null); setLightbox(null); } }} title="Profile details">
+        {detailQ.isLoading ? (
+          <div className="space-y-3" aria-busy="true">
+            <Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-1/2" />
+            <div className="grid grid-cols-2 gap-3"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
+            <div className="grid grid-cols-3 gap-2"><Skeleton className="h-24" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
+          </div>
+        ) : detailQ.isError ? (
+          <ErrorState compact error={detailQ.error} onRetry={() => detailQ.refetch()} retrying={detailQ.isRefetching} />
+        ) : detail ? (
+          <div className="space-y-5">
+            <div>
+              <h3 className="text-lg font-semibold text-foreground">{detail.displayName}</h3>
+              <p className="text-sm text-muted-foreground">{detail.ownerEmail}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <StatusChip label={titleCase(detail.profileStatus) || "Unknown"} tone={statusTone(detail.profileStatus)} />
+                <StatusChip label={detail.verified ? "Verified" : "Not verified"} tone={detail.verified ? "info" : "neutral"} />
+                <StatusChip label={detail.visibleInSearch ? "Visible in search" : "Hidden from search"} tone={detail.visibleInSearch ? "success" : "neutral"} />
               </div>
             </div>
-          </CardContent>
-        </Card>
-
-        {/* Profile List */}
-        <Card className="border-slate-200">
-          <CardHeader>
-            <CardTitle className="text-base">
-              Profiles {stats.total > 0 && <span className="text-slate-500 font-normal">({stats.total})</span>}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {isLoading ? (
-              <div className="space-y-3">
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton key={i} className="h-16 w-full" />
-                ))}
-              </div>
-            ) : (profiles?.content ?? []).length === 0 ? (
-              <p className="text-center text-slate-500 py-8">No profiles found</p>
+            <div className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4">
+              <Fact label="Gender" value={titleCase(detail.gender)} />
+              <Fact label="Age" value={calculateAge(detail.dateOfBirth) !== null ? `${calculateAge(detail.dateOfBirth)} years` : undefined} />
+              <Fact label="Height" value={detail.heightCm ? `${detail.heightCm} cm` : undefined} />
+              <Fact label="Weight" value={detail.weightKg ? `${detail.weightKg} kg` : undefined} />
+              <Fact label="Location" value={[detail.city, detail.state, detail.country].filter(Boolean).join(", ")} />
+              <Fact label="Profile completion" value={detail.completionPercent !== undefined ? `${detail.completionPercent}%` : undefined} />
+              <Fact label="Created" value={formatDate(detail.createdAt)} />
+              <Fact label="Last active" value={formatDate(detail.lastActiveAt)} />
+            </div>
+            {detail.bio && (
+              <section>
+                <h4 className="mb-1 text-sm font-semibold text-foreground">Bio</h4>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{detail.bio}</p>
+              </section>
+            )}
+            {(detail.hobbies?.length ?? 0) > 0 && (
+              <section>
+                <h4 className="mb-2 text-sm font-semibold text-foreground">Hobbies</h4>
+                <div className="flex flex-wrap gap-2">
+                  {detail.hobbies.map((h, i) => <Badge key={i} variant="secondary">{h}</Badge>)}
+                </div>
+              </section>
+            )}
+            {(detail.photoUrls?.length ?? 0) > 0 ? (
+              <section>
+                <h4 className="mb-2 text-sm font-semibold text-foreground">Photos ({detail.photoUrls.length})</h4>
+                <div className="grid grid-cols-3 gap-2">
+                  {detail.photoUrls.map((url, i) => (
+                    <button key={i} type="button" onClick={() => setLightbox(i)} aria-label={`Open photo ${i + 1} full screen`} className="press aspect-square overflow-hidden rounded-xl border border-border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <img src={url} alt={`${detail.displayName} photo ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              </section>
             ) : (
-              <div className="space-y-2">
-                {profiles?.content.map((profile) => (
-                  <div
-                    key={profile.id}
-                    className="flex items-center justify-between p-3 border border-slate-200 rounded-lg hover:bg-slate-50"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-semibold text-slate-900 truncate">{profile.displayName}</h3>
-                        {profile.verified && <Shield className="h-4 w-4 text-blue-600 flex-shrink-0" />}
-                      </div>
-                      <div className="flex flex-wrap gap-2 text-xs">
-                        <Badge className={statusBadgeColor(profile.profileStatus)}>
-                          {profile.profileStatus}
-                        </Badge>
-                        <span className="text-slate-600">
-                          {profile.age} • {profile.gender}
-                        </span>
-                        <span className="text-slate-600">{profile.city}</span>
-                        <span className="text-slate-600">{profile.ownerEmail}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 ml-3 flex-shrink-0">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="sm" disabled={actingId === profile.id}>
-                            {actingId === profile.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <MoreVertical className="h-4 w-4" />
-                            )}
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => openDetail(profile)}>
-                            <Edit2 className="h-4 w-4 mr-2" />
-                            View Details
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => verifyMutation.mutate(profile.id)}
-                            disabled={actingId === profile.id}
-                          >
-                            <Shield className="h-4 w-4 mr-2" />
-                            {profile.verified ? "Unverify" : "Verify"}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => visibilityMutation.mutate(profile.id)}
-                            disabled={actingId === profile.id}
-                          >
-                            {profile.visibleInSearch ? (
-                              <>
-                                <EyeOff className="h-4 w-4 mr-2" />
-                                Hide from search
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="h-4 w-4 mr-2" />
-                                Show in search
-                              </>
-                            )}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <p className="flex items-center gap-2 text-sm text-muted-foreground"><ImageIcon className="h-4 w-4" aria-hidden /> No photos uploaded.</p>
             )}
-
-            {/* Pagination */}
-            {(stats.pages ?? 0) > 1 && (
-              <div className="flex justify-between items-center mt-4 pt-4 border-t border-slate-200">
-                <span className="text-xs text-slate-600">
-                  Page {stats.current + 1} of {stats.pages}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={page === 0}
-                    onClick={() => setPage(Math.max(0, page - 1))}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={page + 1 >= stats.pages}
-                    onClick={() => setPage(page + 1)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Detail Dialog */}
-        <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
-          <DialogContent className="max-w-2xl max-h-[90vh]">
-            <DialogHeader>
-              <DialogTitle>Profile Details</DialogTitle>
-            </DialogHeader>
-            {detailMutation.isLoading ? (
-              <div className="space-y-3 py-4">
-                <Skeleton className="h-6 w-full" />
-                <Skeleton className="h-6 w-full" />
-                <Skeleton className="h-6 w-full" />
-              </div>
-            ) : detailMutation.data ? (
-              <ScrollArea className="max-h-[calc(90vh-200px)] pr-4">
-                <div className="space-y-4">
-                  <div>
-                    <h3 className="font-semibold text-slate-900">{detailMutation.data.displayName}</h3>
-                    <p className="text-sm text-slate-600">{detailMutation.data.ownerEmail}</p>
-                  </div>
-                  <Separator />
-                  <div className="grid grid-cols-2 gap-3 text-sm">
-                    <div>
-                      <p className="text-slate-500 font-medium">Gender</p>
-                      <p className="text-slate-900">{detailMutation.data.gender}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Age</p>
-                      <p className="text-slate-900">
-                        {calculateAge(detailMutation.data.dateOfBirth)} years
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Height</p>
-                      <p className="text-slate-900">{detailMutation.data.heightCm ?? "—"} cm</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Weight</p>
-                      <p className="text-slate-900">{detailMutation.data.weightKg ?? "—"} kg</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Location</p>
-                      <p className="text-slate-900">
-                        {[detailMutation.data.city, detailMutation.data.state, detailMutation.data.country]
-                          .filter(Boolean)
-                          .join(", ")}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Status</p>
-                      <Badge className={statusBadgeColor(detailMutation.data.profileStatus)}>
-                        {detailMutation.data.profileStatus}
-                      </Badge>
-                    </div>
-                  </div>
-                  {detailMutation.data.bio && (
-                    <>
-                      <Separator />
-                      <div>
-                        <p className="text-slate-500 font-medium text-sm mb-1">Bio</p>
-                        <p className="text-slate-900 text-sm">{detailMutation.data.bio}</p>
-                      </div>
-                    </>
-                  )}
-                  {(detailMutation.data.hobbies?.length ?? 0) > 0 && (
-                    <>
-                      <Separator />
-                      <div>
-                        <p className="text-slate-500 font-medium text-sm mb-2">Hobbies</p>
-                        <div className="flex flex-wrap gap-2">
-                          {detailMutation.data.hobbies?.map((h, i) => (
-                            <Badge key={i} variant="secondary">
-                              {h}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  {(detailMutation.data.photoUrls?.length ?? 0) > 0 && (
-                    <>
-                      <Separator />
-                      <div>
-                        <p className="text-slate-500 font-medium text-sm mb-2">Photos</p>
-                        <div className="grid grid-cols-3 gap-2">
-                          {detailMutation.data.photoUrls?.map((url, i) => (
-                            <img
-                              key={i}
-                              src={url}
-                              alt={`Photo ${i + 1}`}
-                              className="w-full h-24 object-cover rounded border border-slate-200"
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  <Separator />
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <p className="text-slate-500 font-medium">Created</p>
-                      <p className="text-slate-900">{formatDate(detailMutation.data.createdAt)}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Last Active</p>
-                      <p className="text-slate-900">{formatDate(detailMutation.data.lastActiveAt)}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Completion</p>
-                      <p className="text-slate-900">{detailMutation.data.completionPercent}%</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500 font-medium">Verified</p>
-                      <p className="text-slate-900">{detailMutation.data.verified ? "Yes" : "No"}</p>
-                    </div>
-                  </div>
-                </div>
-              </ScrollArea>
-            ) : null}
-          </DialogContent>
-        </Dialog>
-      </div>
+          </div>
+        ) : null}
+      </ResponsiveSheet>
+      <ImageLightbox
+        images={(detail?.photoUrls ?? []).map((url, i) => ({ url, alt: `${detail?.displayName ?? "Profile"} photo ${i + 1}` }))}
+        startIndex={lightbox ?? 0}
+        open={lightbox !== null}
+        onClose={() => setLightbox(null)}
+      />
+      {confirmDialog}
     </AdminLayout>
   );
 }

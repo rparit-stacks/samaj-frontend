@@ -1,35 +1,30 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Loader2, Pencil, Trash2, Upload, Check, X } from "lucide-react";
+import { Check, ExternalLink, FileText, Loader2, Pencil, Trash2, Upload, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { adminCloudApi, adminExamApi, type ExamDocumentDto } from "@/lib/api";
-import { useToast } from "@/hooks/use-toast";
+import { friendlyErrorText } from "@/lib/errors";
 import { formatFileSize } from "@/components/dialogs/ExamDocumentsList";
 
 const MAX_DOCS = 10;
 const MAX_BYTES = 25 * 1024 * 1024;
 
 export function AdminExamDocuments({ examId }: { examId: string }) {
-  const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
-  const [toDelete, setToDelete] = useState<ExamDocumentDto | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const queryKey = ["admin", "exams", "documents", examId];
-  const { data: docs = [], isLoading } = useQuery({
+  const { data: docs = [], isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey,
     queryFn: () => adminExamApi.listDocuments(examId),
   });
@@ -40,45 +35,35 @@ export function AdminExamDocuments({ examId }: { examId: string }) {
   };
 
   const renameMutation = useMutation({
-    mutationFn: ({ id, title }: { id: string; title: string }) =>
-      adminExamApi.renameDocument(examId, id, title),
-    onSuccess: () => {
-      setEditingId(null);
-      refresh();
-      toast({ title: "Title updated" });
-    },
-    onError: (e) =>
-      toast({
-        title: "Could not rename",
-        description: e instanceof Error ? e.message : "Try again",
-        variant: "destructive",
-      }),
+    mutationFn: ({ id, title }: { id: string; title: string }) => adminExamApi.renameDocument(examId, id, title),
+    onSuccess: () => { setEditingId(null); refresh(); toast.success("Title updated"); },
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => adminExamApi.deleteDocument(examId, id),
-    onSuccess: () => {
-      setToDelete(null);
-      refresh();
-      toast({ title: "Document removed" });
-    },
-    onError: (e) =>
-      toast({
-        title: "Could not delete",
-        description: e instanceof Error ? e.message : "Try again",
-        variant: "destructive",
-      }),
+    onSuccess: () => { refresh(); toast.success("Document removed"); },
+    onError: (e) => toast.error(friendlyErrorText(e)),
+    onSettled: () => setDeletingId(null),
   });
+
+  const askDelete = async (d: ExamDocumentDto) => {
+    const ok = await confirm({
+      title: "Delete this document?",
+      description: `"${d.title}" will be removed from this exam. Members will no longer be able to view or download it.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!ok) return;
+    setDeletingId(d.id);
+    deleteMutation.mutate(d.id);
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const list = Array.from(files);
     if (docs.length + list.length > MAX_DOCS) {
-      toast({
-        title: "Too many documents",
-        description: `An exam can have at most ${MAX_DOCS} PDF documents.`,
-        variant: "destructive",
-      });
+      toast.error(`An exam can have at most ${MAX_DOCS} PDF documents.`);
       if (fileRef.current) fileRef.current.value = "";
       return;
     }
@@ -86,14 +71,8 @@ export function AdminExamDocuments({ examId }: { examId: string }) {
     let added = 0;
     for (const file of list) {
       const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      if (!isPdf) {
-        toast({ title: `${file.name}: only PDF files are allowed`, variant: "destructive" });
-        continue;
-      }
-      if (file.size > MAX_BYTES) {
-        toast({ title: `${file.name} is too large`, description: "Maximum size is 25 MB.", variant: "destructive" });
-        continue;
-      }
+      if (!isPdf) { toast.error(`${file.name}: only PDF files are allowed.`); continue; }
+      if (file.size > MAX_BYTES) { toast.error(`${file.name} is too large. The limit is 25 MB.`); continue; }
       try {
         const { url } = await adminCloudApi.uploadToFolder("exam-documents", file);
         await adminExamApi.addDocument(examId, {
@@ -104,152 +83,86 @@ export function AdminExamDocuments({ examId }: { examId: string }) {
         });
         added += 1;
       } catch (e) {
-        toast({
-          title: `Failed to add ${file.name}`,
-          description: e instanceof Error ? e.message : "Try again",
-          variant: "destructive",
-        });
+        toast.error(`${file.name}: ${friendlyErrorText(e)}`);
       }
     }
     setUploading(false);
     if (fileRef.current) fileRef.current.value = "";
     if (added > 0) {
       refresh();
-      toast({ title: added === 1 ? "Document added" : `${added} documents added` });
+      toast.success(added === 1 ? "Document added" : `${added} documents added`);
     }
   };
 
   return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-        <CardTitle className="text-base flex items-center gap-2">
-          <FileText className="h-4 w-4" />
-          Documents (PDF)
-        </CardTitle>
-        <div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            multiple
-            className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={uploading || docs.length >= MAX_DOCS}
-            onClick={() => fileRef.current?.click()}
-          >
-            {uploading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Upload className="h-4 w-4 mr-1" />}
-            {uploading ? "Uploading..." : "Upload PDF"}
-          </Button>
+    <section className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5" aria-labelledby="exam-docs-title">
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="exam-docs-title" className="flex items-center gap-2 text-base font-semibold">
+            <FileText className="h-5 w-5 text-primary" aria-hidden /> PDF documents
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            PDF only, up to 25 MB each, at most {MAX_DOCS} per exam ({docs.length} of {MAX_DOCS} used). Members can view and download these.
+          </p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <p className="text-xs text-slate-500">
-          PDF only, up to 25 MB each, max {MAX_DOCS} per exam. Users can view and download these.
-        </p>
-        {isLoading ? (
-          <p className="text-sm text-slate-500">Loading...</p>
-        ) : docs.length === 0 ? (
-          <p className="text-sm text-slate-500 py-2">No documents attached yet.</p>
-        ) : (
-          docs.map((d) => (
-            <div key={d.id} className="flex items-center gap-2 rounded-lg border p-2">
-              <FileText className="h-5 w-5 text-red-500 shrink-0" />
-              <div className="min-w-0 flex-1">
+        <input ref={fileRef} type="file" accept="application/pdf,.pdf" multiple className="sr-only" aria-label="Choose PDF files" onChange={(e) => handleFiles(e.target.files)} />
+        <Button type="button" variant="outline" className="press min-h-11 shrink-0" disabled={uploading || docs.length >= MAX_DOCS} onClick={() => fileRef.current?.click()}>
+          {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <Upload className="mr-2 h-4 w-4" aria-hidden />}
+          {uploading ? "Uploading…" : "Upload PDF"}
+        </Button>
+      </div>
+      {docs.length >= MAX_DOCS && <p className="mb-2 text-sm text-muted-foreground">Limit reached. Delete a document to upload another.</p>}
+
+      {isLoading ? (
+        <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}</div>
+      ) : isError ? (
+        <ErrorState compact error={error} onRetry={() => refetch()} retrying={isRefetching} />
+      ) : docs.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border p-6 text-center">
+          <FileText className="mx-auto mb-2 h-8 w-8 text-muted-foreground" aria-hidden />
+          <p className="text-sm font-medium">No documents attached yet</p>
+          <p className="mt-1 text-sm text-muted-foreground">Upload syllabus, notices or past papers as PDF.</p>
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {docs.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border p-3">
+              <FileText className="h-5 w-5 shrink-0 text-destructive" aria-hidden />
+              <div className="min-w-0 flex-1 basis-40">
                 {editingId === d.id ? (
-                  <Input
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
-                    maxLength={255}
-                    className="h-8"
-                    autoFocus
-                  />
+                  <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} maxLength={255} aria-label="Document title" autoFocus />
                 ) : (
-                  <p className="text-sm font-medium truncate">{d.title}</p>
+                  <p className="truncate text-sm font-medium">{d.title}</p>
                 )}
-                <p className="text-xs text-slate-500 truncate">
-                  {d.fileName}
-                  {formatFileSize(d.sizeBytes) ? ` · ${formatFileSize(d.sizeBytes)}` : ""}
+                <p className="truncate text-xs text-muted-foreground">
+                  {d.fileName}{formatFileSize(d.sizeBytes) ? ` · ${formatFileSize(d.sizeBytes)}` : ""}
                 </p>
               </div>
-              {editingId === d.id ? (
-                <>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-8 w-8"
-                    disabled={!editTitle.trim() || renameMutation.isPending}
-                    onClick={() => renameMutation.mutate({ id: d.id, title: editTitle.trim() })}
-                    aria-label="Save title"
-                  >
-                    <Check className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-8 w-8"
-                    onClick={() => setEditingId(null)}
-                    aria-label="Cancel"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-8 w-8"
-                    onClick={() => {
-                      setEditingId(d.id);
-                      setEditTitle(d.title);
-                    }}
-                    aria-label="Edit title"
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-8 w-8 text-red-600"
-                    onClick={() => setToDelete(d)}
-                    aria-label="Delete document"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </>
-              )}
-            </div>
-          ))
-        )}
-      </CardContent>
-
-      <AlertDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogTitle>Delete document?</AlertDialogTitle>
-          <AlertDialogDescription>
-            "{toDelete?.title}" will be removed from this exam. Users will no longer be able to view or download it.
-          </AlertDialogDescription>
-          <div className="flex justify-end gap-3">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => toDelete && deleteMutation.mutate(toDelete.id)}
-              disabled={deleteMutation.isPending}
-              className="bg-red-600 hover:bg-red-700 text-white"
-            >
-              {deleteMutation.isPending ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Card>
+              <div className="flex items-center gap-1">
+                {editingId === d.id ? (
+                  <>
+                    <Button type="button" size="icon" variant="ghost" className="press h-11 w-11" disabled={!editTitle.trim() || renameMutation.isPending} onClick={() => renameMutation.mutate({ id: d.id, title: editTitle.trim() })} aria-label="Save title">
+                      {renameMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                    </Button>
+                    <Button type="button" size="icon" variant="ghost" className="press h-11 w-11" onClick={() => setEditingId(null)} aria-label="Cancel rename"><X className="h-4 w-4" /></Button>
+                  </>
+                ) : (
+                  <>
+                    <Button asChild size="icon" variant="ghost" className="press h-11 w-11">
+                      <a href={d.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${d.title}`}><ExternalLink className="h-4 w-4" /></a>
+                    </Button>
+                    <Button type="button" size="icon" variant="ghost" className="press h-11 w-11" onClick={() => { setEditingId(d.id); setEditTitle(d.title); }} aria-label={`Rename ${d.title}`}><Pencil className="h-4 w-4" /></Button>
+                    <Button type="button" size="icon" variant="ghost" className="press h-11 w-11 text-destructive" disabled={deletingId === d.id} onClick={() => askDelete(d)} aria-label={`Delete ${d.title}`}>
+                      {deletingId === d.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {confirmDialog}
+    </section>
   );
 }

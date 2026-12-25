@@ -3,16 +3,17 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, FileText, Calendar, AlertTriangle,
   MessageSquare, Image, Heart, GraduationCap, Settings, Bell,
-  LogOut, Search, Menu, X, ChevronDown, Shield, History, Trophy, BookOpen, HandCoins, Briefcase, ClipboardList, UserCheck,
+  LogOut, Menu, ChevronDown, Shield, History, Trophy, BookOpen, HandCoins, Briefcase, ClipboardList, UserCheck,
+  PanelLeftClose, PanelLeftOpen, GalleryHorizontal, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -20,16 +21,14 @@ import { isAdminKycEnabled } from "@/lib/featureFlags";
 import { adminSystemApi, clearAdminTokensClientSide, startAdminSessionKeepAlive } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { BrandLogo } from "@/components/BrandLogo";
-import { useToast } from "@/hooks/use-toast";
 
-const sidebarItemsAll: Array<{ to: string; icon: typeof LayoutDashboard; label: string; badge?: number }> = [
+const sidebarItemsAll: Array<{ to: string; icon: typeof LayoutDashboard; label: string }> = [
   { to: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/admin/users", icon: Users, label: "User Management" },
   { to: "/admin/kyc", icon: Shield, label: "KYC Verification" },
   { to: "/admin/content", icon: FileText, label: "News & Content" },
   { to: "/admin/directory", icon: Users, label: "Directory" },
   { to: "/admin/events", icon: Calendar, label: "Events" },
-  // Note: no hard-coded badge here; a fixed "3" would always show even with no open emergencies.
   { to: "/admin/emergency", icon: AlertTriangle, label: "Emergency" },
   { to: "/admin/community", icon: MessageSquare, label: "Community Posts" },
   { to: "/admin/gallery", icon: Image, label: "Gallery" },
@@ -42,6 +41,7 @@ const sidebarItemsAll: Array<{ to: string; icon: typeof LayoutDashboard; label: 
   { to: "/admin/business", icon: Briefcase, label: "Business" },
   { to: "/admin/jobs", icon: ClipboardList, label: "Job listings" },
   { to: "/admin/sub-admins", icon: UserCheck, label: "Sub Admins" },
+  { to: "/admin/settings#banners", icon: GalleryHorizontal, label: "Homepage banners" },
   { to: "/admin/settings", icon: Settings, label: "Settings" },
   { to: "/admin/audit-logs", icon: History, label: "Audit Logs" },
 ];
@@ -58,10 +58,10 @@ interface AdminLayoutProps {
 export function AdminLayout({ children }: AdminLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { toast } = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const { data: me, isPending: meLoading } = useQuery({
+  const { data: me, isPending: meLoading, isError: meError, refetch: refetchMe, isRefetching: meRefetching } = useQuery({
     queryKey: ["admin", "system", "me"],
     queryFn: adminSystemApi.me,
   });
@@ -106,170 +106,201 @@ export function AdminLayout({ children }: AdminLayoutProps) {
     return stop;
   }, []);
 
-  return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {meLoading && (
-        <div className="fixed inset-0 z-[100] bg-white/70 backdrop-blur-sm flex items-center justify-center">
-          <div className="text-center">
-            <div className="mx-auto h-10 w-10 border-2 border-slate-300 border-t-primary rounded-full animate-spin" />
-            <p className="mt-4 text-slate-700 text-sm font-medium">Loading admin data…</p>
-            <p className="mt-1 text-slate-500 text-xs">Please wait</p>
-          </div>
-        </div>
-      )}
-      {/* Sidebar */}
-      <aside className={cn(
-        "fixed inset-y-0 left-0 z-50 bg-white border-r border-slate-200 transition-all duration-300",
-        sidebarOpen ? "w-64" : "w-20"
-      )}>
-        {/* Logo */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-200 bg-white">
-          <Link to="/admin/dashboard" className="flex items-center gap-3">
-            <BrandLogo className="w-9 h-9" rounded="xl" />
-            {sidebarOpen && (
-              <div>
-                <h1 className="font-semibold text-slate-900">Samaj Admin</h1>
-                <p className="text-xs text-slate-500">Control panel</p>
-              </div>
-            )}
-          </Link>
-          <button 
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
-          >
-            {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-        </div>
+  // Close the phone drawer whenever the route changes.
+  useEffect(() => { setDrawerOpen(false); }, [location.pathname, location.hash]);
 
-        {/* Navigation */}
-        <nav className="p-3 space-y-1 overflow-y-auto h-[calc(100vh-8rem)]">
-          {allowedItems.map((item) => {
-            const isActive = location.pathname === item.to;
+  const isActive = (to: string) => {
+    const [path, hash] = to.split("#");
+    if (hash) return location.pathname === path && location.hash === `#${hash}`;
+    if (path === "/admin/settings") return location.pathname === path && location.hash !== "#banners";
+    if (path === "/admin/matrimony") return location.pathname.startsWith("/admin/matrimony");
+    return location.pathname === path || (path !== "/admin/dashboard" && location.pathname.startsWith(`${path}/`));
+  };
+
+  const logout = () => {
+    clearAdminTokensClientSide();
+    navigate("/admin/login");
+  };
+
+  const roleLabel = isParentAdmin ? "Parent admin" : "Sub admin";
+  const roleInitials = isParentAdmin ? "PA" : "SA";
+
+  const renderNav = (collapsed: boolean) => (
+    <nav aria-label="Admin sections" className="space-y-1 p-3">
+      {meLoading
+        ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-11 w-full rounded-xl" />)
+        : allowedItems.map((item) => {
+            const active = isActive(item.to);
             return (
               <Link
                 key={item.to}
                 to={item.to}
+                title={collapsed ? item.label : undefined}
+                aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all text-sm",
-                  sidebarOpen ? "" : "justify-center",
-                  isActive 
-                    ? "bg-primary/10 text-primary font-medium" 
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  "press flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  collapsed && "justify-center",
+                  active ? "bg-primary text-primary-foreground font-semibold shadow-sm" : "text-foreground/80 hover:bg-muted",
                 )}
               >
-                <item.icon className="h-5 w-5 flex-shrink-0" />
-                {sidebarOpen && (
-                  <>
-                    <span className="flex-1">{item.label}</span>
-                    {item.badge && (
-                      <span className="bg-red-500/10 text-red-600 text-xs px-1.5 py-0.5 rounded-full">
-                        {item.badge}
-                      </span>
-                    )}
-                  </>
-                )}
+                <item.icon className="h-5 w-5 shrink-0" aria-hidden />
+                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
               </Link>
             );
           })}
-        </nav>
+    </nav>
+  );
 
-        {/* Logout */}
-        <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-slate-200 bg-white">
-          <button 
-            onClick={() => {
-              clearAdminTokensClientSide();
-              navigate("/admin/login");
-            }}
+  const brand = (compact: boolean) => (
+    <Link to="/admin/dashboard" className="flex min-w-0 items-center gap-3">
+      <BrandLogo className="h-9 w-9" rounded="xl" />
+      {!compact && (
+        <div className="min-w-0">
+          <p className="truncate font-semibold leading-tight text-foreground">Samaj Admin</p>
+          <p className="text-xs text-muted-foreground">Control panel</p>
+        </div>
+      )}
+    </Link>
+  );
+
+  return (
+    <div className="min-h-dvh bg-background [--admin-header-h:calc(3.5rem+env(safe-area-inset-top,0px))]">
+      {/* Desktop sidebar */}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-border bg-card transition-[width] duration-300 lg:flex",
+          sidebarOpen ? "w-64" : "w-20",
+        )}
+      >
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
+          {brand(!sidebarOpen)}
+          {sidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Collapse sidebar"
+              className="press flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted"
+            >
+              <PanelLeftClose className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Expand sidebar"
+            className="press mx-auto mt-2 flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted"
+          >
+            <PanelLeftOpen className="h-5 w-5" />
+          </button>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto">{renderNav(!sidebarOpen)}</div>
+        <div className="shrink-0 border-t border-border p-3">
+          <button
+            type="button"
+            onClick={logout}
             className={cn(
-              "flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-red-600 hover:bg-red-50 transition-all text-sm",
-              sidebarOpen ? "" : "justify-center"
+              "press flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm text-destructive hover:bg-destructive/10",
+              !sidebarOpen && "justify-center",
             )}
           >
-            <LogOut className="h-5 w-5" />
-            {sidebarOpen && <span>Logout</span>}
+            <LogOut className="h-5 w-5" aria-hidden />
+            {sidebarOpen && <span>Log out</span>}
           </button>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className={cn(
-        "flex-1 transition-all duration-300",
-        sidebarOpen ? "ml-64" : "ml-20"
-      )}>
-        {/* Top Header */}
-        <header className="h-16 bg-white/80 border-b border-slate-200 sticky top-0 z-40 backdrop-blur">
-          <div className="flex items-center justify-between h-full px-6 max-w-6xl mx-auto">
-            {/* Search */}
-            <div className="relative w-80">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <Input 
-                placeholder="Search users, content, events..."
-                className="pl-10 bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400"
-              />
-            </div>
+      {/* Phone / tablet drawer */}
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent side="left" className="flex w-[85%] max-w-xs flex-col gap-0 p-0 pt-safe-top lg:hidden">
+          <SheetHeader className="border-b border-border px-4 py-3 text-left">
+            <SheetTitle className="sr-only">Admin menu</SheetTitle>
+            <SheetDescription className="sr-only">Navigate between admin sections</SheetDescription>
+            {brand(false)}
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto">{renderNav(false)}</div>
+          <div className="shrink-0 border-t border-border p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={logout}
+              className="press flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-sm text-destructive hover:bg-destructive/10"
+            >
+              <LogOut className="h-5 w-5" aria-hidden /> Log out
+            </button>
+          </div>
+        </SheetContent>
+      </Sheet>
 
-            {/* Right Side */}
-            <div className="flex items-center gap-4">
-              {/* Notifications */}
+      {/* Main */}
+      <div className={cn("transition-[margin] duration-300", sidebarOpen ? "lg:ml-64" : "lg:ml-20")}>
+        <header className="sticky top-0 z-30 border-b border-border bg-background/90 pt-safe-top backdrop-blur">
+          <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6 lg:h-16">
+            <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <button
                 type="button"
-                aria-label="Notifications"
-                className="relative p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900"
-                onClick={() =>
-                  toast({
-                    title: "Notifications",
-                    description: "No new admin notifications. Pending items are shown on each section's page.",
-                  })
-                }
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open admin menu"
+                className="press -ml-2 flex h-11 w-11 items-center justify-center rounded-xl text-foreground hover:bg-muted"
               >
-                <Bell className="h-5 w-5" />
+                <Menu className="h-6 w-6" />
               </button>
-
-              {/* Profile Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-3 p-2 rounded-lg hover:bg-slate-100">
-                    <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full flex items-center justify-center shadow-sm">
-                      <span className="text-white text-xs font-bold uppercase">
-                        {me?.role === "ADMIN" ? "PA" : "SA"}
-                      </span>
-                    </div>
-                    <div className="text-left hidden lg:block max-w-[140px]">
-                      <p className="text-sm font-medium text-slate-900 truncate">
-                        {isParentAdmin ? "Parent Admin" : "Sub Admin"}
-                      </p>
-                      <p className="text-xs text-slate-500">{isParentAdmin ? "Full access" : "Restricted access"}</p>
-                    </div>
-                    <ChevronDown className="h-4 w-4 text-slate-500" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48 bg-white border-slate-200">
-                  <DropdownMenuLabel className="text-slate-700">My Account</DropdownMenuLabel>
-                  <DropdownMenuSeparator className="bg-slate-100" />
-                  <DropdownMenuItem className="text-slate-700 focus:bg-slate-50 focus:text-slate-900">
-                    Profile Settings
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className="text-slate-700 focus:bg-slate-50 focus:text-slate-900">
-                    Activity Log
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator className="bg-slate-100" />
-                  <DropdownMenuItem 
-                    className="text-red-600 focus:bg-red-50 focus:text-red-600"
-                    onClick={() => {
-                      clearAdminTokensClientSide();
-                      navigate("/admin/login");
-                    }}
-                  >
-                    Logout
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {brand(false)}
             </div>
+            <p className="hidden text-sm text-muted-foreground lg:block">Samaj administration</p>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  className="press flex min-h-11 items-center gap-2 rounded-xl px-2 hover:bg-muted"
+                >
+                  {meLoading ? (
+                    <Skeleton className="h-9 w-9 rounded-full" />
+                  ) : (
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                      {roleInitials}
+                    </span>
+                  )}
+                  <span className="hidden text-left sm:block">
+                    <span className="block text-sm font-medium leading-tight text-foreground">{meLoading ? "Loading…" : roleLabel}</span>
+                    <span className="block text-xs text-muted-foreground">{isParentAdmin ? "Full access" : "Restricted access"}</span>
+                  </span>
+                  <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {isParentAdmin && (
+                  <>
+                    <DropdownMenuItem className="min-h-11" onClick={() => navigate("/admin/audit-logs")}>
+                      <History className="mr-2 h-4 w-4" aria-hidden /> Audit logs
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem className="min-h-11 text-destructive focus:text-destructive" onClick={logout}>
+                  <LogOut className="mr-2 h-4 w-4" aria-hidden /> Log out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
-        {/* Page Content */}
-        <main className="p-6">
+        <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 sm:pt-6">
+          {meError && (
+            <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-warning/40 bg-warning/10 p-3 text-sm">
+              <span>We could not load your admin permissions, so only the dashboard is shown.</span>
+              <button
+                type="button"
+                onClick={() => refetchMe()}
+                disabled={meRefetching}
+                className="press inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-3 font-medium"
+              >
+                <RefreshCw className={cn("h-4 w-4", meRefetching && "animate-spin")} aria-hidden /> Retry
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Plus, Trash2, X, Check, Clock, UserCheck, Search,
-  ChevronDown, ChevronUp, Mail, Shield, RefreshCw, Edit,
-} from "lucide-react";
+import { Plus, Trash2, Check, Clock, UserCheck, Mail, Pencil, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AdminLayout } from "@/components/admin/AdminLayout";
-import { adminSystemApi, type AdminServiceKey } from "@/lib/api";
-
-// ── service metadata ───────────────────────────────────────────────────────
+import { adminSystemApi, type AdminServiceKey, type ChildAdminSummary } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { friendlyErrorText } from "@/lib/errors";
+import { AdminPageHeader, AdminFilterBar, AdminListSkeleton, AdminFormSheet, StatusChip } from "@/components/admin/kit";
 
 const ALL_SERVICE_KEYS: AdminServiceKey[] = [
   "COMMUNITY", "DIRECTORY", "EMERGENCY", "DOCUMENTS", "CHAT",
@@ -40,66 +43,25 @@ const SERVICE_LABELS: Record<AdminServiceKey, string> = {
   JOBS: "Job Listings",
 };
 
-const SERVICE_COLORS: Record<string, string> = {
-  COMMUNITY: "bg-violet-500/10 text-violet-400 border-violet-500/20",
-  DIRECTORY: "bg-blue-500/10 text-blue-400 border-blue-500/20",
-  EMERGENCY: "bg-red-500/10 text-red-400 border-red-500/20",
-  DOCUMENTS: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  CHAT: "bg-sky-500/10 text-sky-400 border-sky-500/20",
-  NEWS: "bg-orange-500/10 text-orange-400 border-orange-500/20",
-  EVENTS: "bg-green-500/10 text-green-400 border-green-500/20",
-  KYC: "bg-pink-500/10 text-pink-400 border-pink-500/20",
-  NOTIFICATIONS: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
-  HISTORY: "bg-stone-500/10 text-stone-400 border-stone-500/20",
-  APP_CONFIG: "bg-slate-500/10 text-slate-400 border-slate-500/20",
-  EXAM: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
-  MATRIMONY: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-  GALLERY: "bg-fuchsia-500/10 text-fuchsia-400 border-fuchsia-500/20",
-  SUGGESTION: "bg-lime-500/10 text-lime-400 border-lime-500/20",
-  ACHIEVER: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
-  BUSINESS: "bg-teal-500/10 text-teal-400 border-teal-500/20",
-  DONATION: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
-  JOBS: "bg-purple-500/10 text-purple-400 border-purple-500/20",
-};
 
-// ── helper ─────────────────────────────────────────────────────────────────
-
-function ServiceBadge({ serviceKey }: { serviceKey: string }) {
-  const colorClass = SERVICE_COLORS[serviceKey] ?? "bg-slate-500/10 text-slate-400 border-slate-500/20";
+function ServiceSelector({ selected, onChange }: { selected: AdminServiceKey[]; onChange: (keys: AdminServiceKey[]) => void }) {
+  const toggle = (k: AdminServiceKey) => onChange(selected.includes(k) ? selected.filter((s) => s !== k) : [...selected, k]);
   return (
-    <span className={cn("inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium", colorClass)}>
-      {SERVICE_LABELS[serviceKey as AdminServiceKey] ?? serviceKey}
-    </span>
-  );
-}
-
-function ServiceSelector({
-  selected,
-  onChange,
-}: {
-  selected: AdminServiceKey[];
-  onChange: (keys: AdminServiceKey[]) => void;
-}) {
-  const toggle = (k: AdminServiceKey) => {
-    onChange(selected.includes(k) ? selected.filter((s) => s !== k) : [...selected, k]);
-  };
-  return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Services">
       {ALL_SERVICE_KEYS.map((k) => {
         const active = selected.includes(k);
         return (
           <button
             key={k}
             type="button"
+            aria-pressed={active}
             onClick={() => toggle(k)}
             className={cn(
-              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-all",
-              active
-                ? "bg-blue-500/20 border-blue-500/50 text-blue-300"
-                : "bg-white/[0.04] border-white/[0.08] text-slate-500 hover:text-slate-300 hover:border-white/20"
+              "press inline-flex min-h-11 items-center gap-1.5 rounded-xl border-[1.5px] px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active ? "border-primary bg-primary/10 text-primary" : "border-input bg-card text-muted-foreground",
             )}
           >
-            {active && <Check className="h-3 w-3" />}
+            {active && <Check className="h-4 w-4" aria-hidden />}
             {SERVICE_LABELS[k]}
           </button>
         );
@@ -108,46 +70,45 @@ function ServiceSelector({
   );
 }
 
-// ── main page ──────────────────────────────────────────────────────────────
+function ServiceTags({ keys }: { keys: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {keys.map((k) => (
+        <span key={k} className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground/80">
+          {SERVICE_LABELS[k as AdminServiceKey] ?? k}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 type Tab = "admins" | "invitations";
-
-function prettyStatus(raw: string | null | undefined) {
-  const s = String(raw ?? "").toUpperCase();
-  if (s === "ACTIVE") return "Active";
-  if (s === "SUSPENDED") return "Suspended";
-  return raw ?? "—";
-}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AdminSubAdmins() {
   const qc = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
   const [tab, setTab] = useState<Tab>("admins");
   const [search, setSearch] = useState("");
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editId, setEditId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // Invite form state
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteKeys, setInviteKeys] = useState<AdminServiceKey[]>([]);
+  const [inviteTouched, setInviteTouched] = useState(false);
 
-  // Edit form state
+  const [editing, setEditing] = useState<ChildAdminSummary | null>(null);
   const [editKeys, setEditKeys] = useState<AdminServiceKey[]>([]);
   const [editStatus, setEditStatus] = useState<"ACTIVE" | "SUSPENDED">("ACTIVE");
 
-  // ── queries ──────────────────────────────────────────────────────────────
-
-  const { data: adminsPage, isLoading: adminsLoading } = useQuery({
+  const adminsQ = useQuery({
     queryKey: ["admin", "system", "child-admins"],
     queryFn: () => adminSystemApi.listChildAdmins(),
   });
-
-  const { data: invitations, isLoading: invitesLoading } = useQuery({
+  const invitesQ = useQuery({
     queryKey: ["admin", "system", "invitations"],
     queryFn: adminSystemApi.listPendingInvitations,
   });
-
-  // ── mutations ─────────────────────────────────────────────────────────────
+  const invitations = invitesQ.data;
 
   const inviteMutation = useMutation({
     mutationFn: ({ email, serviceKeys }: { email: string; serviceKeys: AdminServiceKey[] }) =>
@@ -155,11 +116,13 @@ export default function AdminSubAdmins() {
     onSuccess: (_, vars) => {
       toast.success(`Invitation sent to ${vars.email}`);
       qc.invalidateQueries({ queryKey: ["admin", "system", "invitations"] });
-      setSheetOpen(false);
+      setInviteOpen(false);
       setInviteEmail("");
       setInviteKeys([]);
+      setInviteTouched(false);
+      setTab("invitations");
     },
-    onError: (err: Error) => toast.error(err.message || "Failed to send invitation"),
+    onError: (err) => toast.error(friendlyErrorText(err)),
   });
 
   const updateMutation = useMutation({
@@ -168,9 +131,9 @@ export default function AdminSubAdmins() {
     onSuccess: () => {
       toast.success("Sub-admin updated");
       qc.invalidateQueries({ queryKey: ["admin", "system", "child-admins"] });
-      setEditId(null);
+      setEditing(null);
     },
-    onError: (err: Error) => toast.error(err.message || "Update failed"),
+    onError: (err) => toast.error(friendlyErrorText(err)),
   });
 
   const cancelInviteMutation = useMutation({
@@ -179,510 +142,250 @@ export default function AdminSubAdmins() {
       toast.success("Invitation cancelled");
       qc.invalidateQueries({ queryKey: ["admin", "system", "invitations"] });
     },
-    onError: (err: Error) => toast.error(err.message || "Failed to cancel"),
+    onError: (err) => toast.error(friendlyErrorText(err)),
   });
 
-  // ── derived ───────────────────────────────────────────────────────────────
+  const admins = (adminsQ.data?.content ?? []).filter((a) => !search.trim() || (a.email ?? "").toLowerCase().includes(search.toLowerCase()));
+  const activeCount = admins.filter((a) => String(a.status).toUpperCase() === "ACTIVE").length;
 
-  const admins = (adminsPage?.content ?? []).filter((a) => {
-    if (!search.trim()) return true;
-    return (a.email ?? "").toLowerCase().includes(search.toLowerCase());
-  });
-
-  const activeAdmins = admins.filter((a) => String(a.status).toUpperCase() === "ACTIVE");
-  const suspendedAdmins = admins.filter((a) => String(a.status).toUpperCase() !== "ACTIVE");
-
-  // ── handlers ──────────────────────────────────────────────────────────────
-
-  const openEdit = (id: string, keys: string[], status: string) => {
-    setEditId(id);
-    setEditKeys(keys as AdminServiceKey[]);
-    setEditStatus((status === "SUSPENDED" ? "SUSPENDED" : "ACTIVE") as "ACTIVE" | "SUSPENDED");
+  const openEdit = (a: ChildAdminSummary) => {
+    setEditing(a);
+    setEditKeys(a.serviceKeys as AdminServiceKey[]);
+    setEditStatus(String(a.status).toUpperCase() === "SUSPENDED" ? "SUSPENDED" : "ACTIVE");
   };
 
-  const handleInviteSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inviteEmail.trim()) { toast.error("Email is required"); return; }
-    if (inviteKeys.length === 0) { toast.error("Select at least one service"); return; }
+  const emailError = inviteTouched && !inviteEmail.trim() ? "Email is required." : inviteTouched && !EMAIL_RE.test(inviteEmail.trim()) ? "Enter a valid email address." : null;
+  const keysError = inviteTouched && inviteKeys.length === 0 ? "Select at least one service." : null;
+
+  const submitInvite = () => {
+    setInviteTouched(true);
+    if (!EMAIL_RE.test(inviteEmail.trim()) || inviteKeys.length === 0) return;
     inviteMutation.mutate({ email: inviteEmail.trim(), serviceKeys: inviteKeys });
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editId) return;
-    if (editKeys.length === 0) { toast.error("Select at least one service"); return; }
-    updateMutation.mutate({ id: editId, serviceKeys: editKeys, status: editStatus });
+  const submitEdit = () => {
+    if (!editing) return;
+    if (editKeys.length === 0) { toast.error("Select at least one service."); return; }
+    updateMutation.mutate({ id: editing.id, serviceKeys: editKeys, status: editStatus });
   };
+
+  const onCancelInvite = async (id: string, email: string) => {
+    const ok = await confirm({
+      title: "Cancel this invitation?",
+      description: `${email} will no longer be able to use the invitation link.`,
+      confirmLabel: "Cancel invitation",
+      cancelLabel: "Keep",
+      destructive: true,
+    });
+    if (ok) cancelInviteMutation.mutate(id);
+  };
+
+  const editDirty = !!editing && (editStatus !== (String(editing.status).toUpperCase() === "SUSPENDED" ? "SUSPENDED" : "ACTIVE") ||
+    [...editKeys].sort().join() !== [...editing.serviceKeys].sort().join());
 
   return (
     <AdminLayout>
-      <div className="space-y-6 max-w-5xl">
+      <AdminPageHeader
+        title="Sub admins"
+        description="Invite and manage admins with restricted service access."
+        actions={
+          <Button className="press min-h-11" onClick={() => setInviteOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" aria-hidden /> Invite admin
+          </Button>
+        }
+      />
 
-        {/* Page header */}
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Sub Admin Management</h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Invite and manage admins with restricted service access
-            </p>
-          </div>
+      <div role="tablist" aria-label="Sub admin sections" className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-muted p-1 sm:inline-grid sm:w-96">
+        {(["admins", "invitations"] as Tab[]).map((t) => (
           <button
-            onClick={() => setSheetOpen(true)}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors shadow-sm"
+            key={t}
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={cn(
+              "press flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-sm font-medium",
+              tab === t ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+            )}
           >
-            <Plus className="h-4 w-4" />
-            Invite Admin
+            {t === "admins" ? <UserCheck className="h-4 w-4" aria-hidden /> : <Clock className="h-4 w-4" aria-hidden />}
+            {t === "admins" ? `Admins${adminsQ.data ? ` (${adminsQ.data.content.length})` : ""}` : `Pending${invitations ? ` (${invitations.length})` : ""}`}
           </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex gap-1 bg-slate-100 rounded-xl p-1 w-fit">
-          {(["admins", "invitations"] as Tab[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={cn(
-                "h-8 px-5 rounded-lg text-sm font-medium transition-all",
-                tab === t
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-500 hover:text-slate-700"
-              )}
-            >
-              {t === "admins" ? (
-                <span className="flex items-center gap-1.5">
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Active ({activeAdmins.length})
-                </span>
-              ) : (
-                <span className="flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5" />
-                  Pending ({invitations?.length ?? 0})
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        {/* ── Active Sub Admins tab ── */}
-        {tab === "admins" && (
-          <div className="space-y-3">
-            {/* Search */}
-            <div className="relative max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search by email…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-9 pl-9 pr-4 rounded-xl bg-white border border-slate-200 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-slate-400 transition-colors"
-              />
-            </div>
-
-            {adminsLoading ? (
-              <div className="space-y-3">
-                {[1, 2, 3].map((i) => (
-                  <div key={i} className="h-20 rounded-xl bg-slate-100 animate-pulse" />
-                ))}
-              </div>
-            ) : admins.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-12 text-center">
-                <UserCheck className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-                <p className="text-slate-500 text-sm font-medium">No sub-admins yet</p>
-                <p className="text-slate-400 text-xs mt-1">
-                  Use the "Invite Admin" button to send an invitation
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {/* Active */}
-                {activeAdmins.map((admin) => {
-                  const isExpanded = expandedId === admin.id;
-                  const isEditing = editId === admin.id;
-
-                  return (
-                    <div key={admin.id} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                      {/* Row */}
-                      <div className="flex items-center gap-4 px-4 py-3">
-                        <div className="h-9 w-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center flex-shrink-0">
-                          <span className="text-white text-xs font-bold">
-                            {(admin.email ?? "?")[0].toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 truncate">{admin.email}</p>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            <span className={cn(
-                              "text-[10px] font-bold px-1.5 py-0.5 rounded-md",
-                              admin.status === "ACTIVE"
-                                ? "bg-green-50 text-green-700"
-                                : "bg-red-50 text-red-700"
-                            )}>
-                              {prettyStatus(admin.status)}
-                            </span>
-                            <span className="text-[11px] text-slate-500">{admin.serviceKeys.length} services</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => openEdit(admin.id, admin.serviceKeys, admin.status)}
-                            className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center transition-colors"
-                          >
-                            <Edit className="h-3.5 w-3.5 text-slate-500" />
-                          </button>
-                          <button
-                            onClick={() => setExpandedId(isExpanded ? null : admin.id)}
-                            className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center transition-colors"
-                          >
-                            {isExpanded ? <ChevronUp className="h-3.5 w-3.5 text-slate-500" /> : <ChevronDown className="h-3.5 w-3.5 text-slate-500" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Expanded: services */}
-                      {isExpanded && !isEditing && (
-                        <div className="px-4 pb-4 border-t border-slate-100 pt-3">
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Assigned Services</p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {admin.serviceKeys.map((k) => <ServiceBadge key={k} serviceKey={k} />)}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Edit form */}
-                      {isEditing && (
-                        <form onSubmit={handleEditSubmit} className="px-4 pb-4 border-t border-slate-100 pt-4 space-y-4">
-                          <div>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Services</p>
-                            <ServiceSelector selected={editKeys} onChange={setEditKeys} />
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Status</p>
-                            <div className="flex gap-2">
-                              {(["ACTIVE", "SUSPENDED"] as const).map((s) => (
-                                <button
-                                  key={s}
-                                  type="button"
-                                  onClick={() => setEditStatus(s)}
-                                  className={cn(
-                                    "px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all",
-                                    editStatus === s
-                                      ? s === "ACTIVE"
-                                        ? "bg-green-50 border-green-300 text-green-700"
-                                        : "bg-red-50 border-red-300 text-red-700"
-                                      : "bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300"
-                                  )}
-                                >
-                                  {s}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="flex gap-2 pt-1">
-                            <button
-                              type="submit"
-                              disabled={updateMutation.isPending}
-                              className="h-8 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-1.5"
-                            >
-                              {updateMutation.isPending ? (
-                                <><RefreshCw className="h-3 w-3 animate-spin" /> Saving…</>
-                              ) : (
-                                <><Check className="h-3 w-3" /> Save Changes</>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditId(null)}
-                              className="h-8 px-4 rounded-lg border border-slate-200 text-slate-500 text-xs font-semibold hover:bg-slate-50 transition-colors"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {/* Suspended */}
-                {suspendedAdmins.length > 0 && (
-                  <div className="pt-3">
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest px-1">
-                      Suspended ({suspendedAdmins.length})
-                    </p>
-                    <div className="space-y-2 mt-2">
-                      {suspendedAdmins.map((admin) => {
-                        const isExpanded = expandedId === admin.id;
-                        const isEditing = editId === admin.id;
-
-                        return (
-                          <div key={admin.id} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                            <div className="flex items-center gap-4 px-4 py-3">
-                              <div className="h-9 w-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center flex-shrink-0">
-                                <span className="text-white text-xs font-bold">
-                                  {(admin.email ?? "?")[0].toUpperCase()}
-                                </span>
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-semibold text-slate-900 truncate">{admin.email}</p>
-                                <div className="flex items-center gap-2 mt-0.5">
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-red-50 text-red-700">
-                                    {prettyStatus(admin.status)}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500">{admin.serviceKeys.length} services</span>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  onClick={() => openEdit(admin.id, admin.serviceKeys, admin.status)}
-                                  className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center transition-colors"
-                                >
-                                  <Edit className="h-3.5 w-3.5 text-slate-500" />
-                                </button>
-                                <button
-                                  onClick={() => setExpandedId(isExpanded ? null : admin.id)}
-                                  className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center transition-colors"
-                                >
-                                  {isExpanded ? <ChevronUp className="h-3.5 w-3.5 text-slate-500" /> : <ChevronDown className="h-3.5 w-3.5 text-slate-500" />}
-                                </button>
-                              </div>
-                            </div>
-
-                            {isExpanded && !isEditing && (
-                              <div className="px-4 pb-4 border-t border-slate-100 pt-3">
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Assigned Services</p>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {admin.serviceKeys.map((k) => <ServiceBadge key={k} serviceKey={k} />)}
-                                </div>
-                              </div>
-                            )}
-
-                            {isEditing && (
-                              <form onSubmit={handleEditSubmit} className="px-4 pb-4 border-t border-slate-100 pt-4 space-y-4">
-                                <div>
-                                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Services</p>
-                                  <ServiceSelector selected={editKeys} onChange={setEditKeys} />
-                                </div>
-                                <div>
-                                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Status</p>
-                                  <div className="flex gap-2">
-                                    {(["ACTIVE", "SUSPENDED"] as const).map((s) => (
-                                      <button
-                                        key={s}
-                                        type="button"
-                                        onClick={() => setEditStatus(s)}
-                                        className={cn(
-                                          "px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all",
-                                          editStatus === s
-                                            ? s === "ACTIVE"
-                                              ? "bg-green-50 border-green-300 text-green-700"
-                                              : "bg-red-50 border-red-300 text-red-700"
-                                            : "bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300"
-                                        )}
-                                      >
-                                        {s === "ACTIVE" ? "Active" : "Suspended"}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                                <div className="flex gap-2 pt-1">
-                                  <button
-                                    type="submit"
-                                    disabled={updateMutation.isPending}
-                                    className="h-8 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center gap-1.5"
-                                  >
-                                    {updateMutation.isPending ? (
-                                      <><RefreshCw className="h-3 w-3 animate-spin" /> Saving…</>
-                                    ) : (
-                                      <><Check className="h-3 w-3" /> Save Changes</>
-                                    )}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditId(null)}
-                                    className="h-8 px-4 rounded-lg border border-slate-200 text-slate-500 text-xs font-semibold hover:bg-slate-50 transition-colors"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </form>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ── Pending Invitations tab ── */}
-        {tab === "invitations" && (
-          <div className="space-y-3">
-            {invitesLoading ? (
-              <div className="space-y-3">
-                {[1, 2].map((i) => <div key={i} className="h-20 rounded-xl bg-slate-100 animate-pulse" />)}
-              </div>
-            ) : (invitations ?? []).length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-12 text-center">
-                <Mail className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-                <p className="text-slate-500 text-sm font-medium">No pending invitations</p>
-                <p className="text-slate-400 text-xs mt-1">Invitations you send will appear here</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {(invitations ?? []).map((inv) => {
-                  const expires = new Date(inv.expiresAt);
-                  const isExpired = expires < new Date();
-                  return (
-                    <div key={inv.id} className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-4 shadow-sm">
-                      <div className="h-9 w-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0">
-                        <Mail className="h-4 w-4 text-slate-400" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">{inv.email}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          {inv.serviceKeys.slice(0, 4).map((k) => <ServiceBadge key={k} serviceKey={k} />)}
-                          {inv.serviceKeys.length > 4 && (
-                            <span className="text-[11px] text-slate-500">+{inv.serviceKeys.length - 4} more</span>
-                          )}
-                        </div>
-                        <p className={cn("text-[11px] mt-1", isExpired ? "text-red-500" : "text-slate-500")}>
-                          {isExpired
-                            ? "Expired"
-                            : `Expires ${expires.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} at ${expires.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
-                          }
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => cancelInviteMutation.mutate(inv.id)}
-                        disabled={cancelInviteMutation.isPending}
-                        className="h-8 w-8 rounded-lg border border-red-100 hover:bg-red-50 flex items-center justify-center transition-colors group"
-                        title="Cancel invitation"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-red-400 group-hover:text-red-600" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+        ))}
       </div>
 
-      {/* ── Invite Sheet / Overlay ── */}
-      {sheetOpen && (
-        <div className="fixed inset-0 z-50 flex">
-          {/* Backdrop */}
-          <div
-            className="flex-1 bg-black/40 backdrop-blur-sm"
-            onClick={() => setSheetOpen(false)}
-          />
-          {/* Panel */}
-          <div className="w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">Invite Sub Admin</h2>
-                <p className="text-xs text-slate-500 mt-0.5">An invitation email will be sent to the address below</p>
-              </div>
-              <button
-                onClick={() => setSheetOpen(false)}
-                className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center transition-colors"
-              >
-                <X className="h-4 w-4 text-slate-500" />
-              </button>
-            </div>
-
-            {/* Form */}
-            <form onSubmit={handleInviteSubmit} className="flex-1 flex flex-col p-6 gap-6">
-
-              {/* Email */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                  <input
-                    type="email"
-                    required
-                    autoFocus
-                    placeholder="newadmin@yourdomain.com"
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    className="w-full h-10 rounded-xl pl-9 pr-4 text-sm text-slate-900 bg-slate-50 border border-slate-200 outline-none focus:border-slate-400 transition-colors"
-                  />
-                </div>
-              </div>
-
-              {/* Services */}
-              <div className="space-y-2 flex-1">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest">
-                    Assign Services
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setInviteKeys([...ALL_SERVICE_KEYS])}
-                      className="text-[11px] text-blue-600 hover:text-blue-700 font-medium"
-                    >
-                      Select all
-                    </button>
-                    <span className="text-slate-300">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setInviteKeys([])}
-                      className="text-[11px] text-slate-500 hover:text-slate-700 font-medium"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                <ServiceSelector selected={inviteKeys} onChange={setInviteKeys} />
-                {inviteKeys.length > 0 && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {inviteKeys.length} service{inviteKeys.length !== 1 ? "s" : ""} selected
-                  </p>
-                )}
-              </div>
-
-              {/* Info banner */}
-              <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 flex gap-3">
-                <Shield className="h-4 w-4 text-blue-500 flex-shrink-0 mt-0.5" />
-                <div className="text-xs text-blue-700 leading-relaxed">
-                  The invited person will receive an email with a secure link. They will set their own password and verify via OTP before gaining access. The link expires in 48 hours.
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={inviteMutation.isPending || !inviteEmail.trim() || inviteKeys.length === 0}
-                  className="flex-1 h-10 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
-                >
-                  {inviteMutation.isPending ? (
-                    <><RefreshCw className="h-4 w-4 animate-spin" /> Sending…</>
-                  ) : (
-                    <><Mail className="h-4 w-4" /> Send Invitation</>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSheetOpen(false)}
-                  className="h-10 px-4 rounded-xl border border-slate-200 text-sm text-slate-500 hover:bg-slate-50 transition-colors"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {tab === "admins" && (
+        <>
+          <AdminFilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search by email" />
+          {adminsQ.isLoading ? (
+            <AdminListSkeleton rows={3} />
+          ) : adminsQ.isError ? (
+            <ErrorState error={adminsQ.error} onRetry={() => adminsQ.refetch()} retrying={adminsQ.isRefetching} />
+          ) : admins.length === 0 ? (
+            <EmptyState
+              icon={<UserCheck className="h-8 w-8 text-primary" />}
+              title={search ? "No admins match your search" : "No sub admins yet"}
+              description={search ? "Try a different email." : "Invite someone and choose which sections they can manage."}
+              action={search ? { label: "Clear search", onClick: () => setSearch("") } : { label: "Invite admin", onClick: () => setInviteOpen(true) }}
+            />
+          ) : (
+            <>
+              <p className="mb-3 text-sm text-muted-foreground" role="status">{activeCount} active, {admins.length - activeCount} suspended</p>
+              <ul className="space-y-3">
+                {admins.map((admin, i) => {
+                  const active = String(admin.status).toUpperCase() === "ACTIVE";
+                  return (
+                    <li key={admin.id} className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm" style={{ "--i": Math.min(i, 8) } as CSSProperties}>
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 font-bold text-primary" aria-hidden>
+                          {(admin.email ?? admin.phone ?? "?")[0].toUpperCase()}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold text-foreground">{admin.email ?? admin.phone ?? "Unnamed admin"}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <StatusChip label={active ? "Active" : "Suspended"} tone={active ? "success" : "danger"} />
+                            <span className="text-xs text-muted-foreground">{admin.serviceKeys.length} service{admin.serviceKeys.length === 1 ? "" : "s"}</span>
+                          </div>
+                        </div>
+                        <Button variant="outline" className="press min-h-11 shrink-0" onClick={() => openEdit(admin)} aria-label={`Edit ${admin.email ?? "sub admin"}`}>
+                          <Pencil className="h-4 w-4 sm:mr-2" aria-hidden /><span className="hidden sm:inline">Edit</span>
+                        </Button>
+                      </div>
+                      {admin.serviceKeys.length > 0 && <div className="mt-3"><ServiceTags keys={admin.serviceKeys} /></div>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </>
       )}
+
+      {tab === "invitations" && (
+        invitesQ.isLoading ? (
+          <AdminListSkeleton rows={3} />
+        ) : invitesQ.isError ? (
+          <ErrorState error={invitesQ.error} onRetry={() => invitesQ.refetch()} retrying={invitesQ.isRefetching} />
+        ) : (invitations ?? []).length === 0 ? (
+          <EmptyState
+            icon={<Mail className="h-8 w-8 text-primary" />}
+            title="No pending invitations"
+            description="Invitations you send will appear here until they are accepted."
+            action={{ label: "Invite admin", onClick: () => setInviteOpen(true) }}
+          />
+        ) : (
+          <ul className="space-y-3">
+            {(invitations ?? []).map((inv, i) => {
+              const expires = new Date(inv.expiresAt);
+              const expired = expires < new Date();
+              return (
+                <li key={inv.id} className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm" style={{ "--i": Math.min(i, 8) } as CSSProperties}>
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-foreground">{inv.email}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <StatusChip label={expired ? "Expired" : "Pending"} tone={expired ? "danger" : "warning"} />
+                        <span className="text-xs text-muted-foreground">
+                          {expired ? "Expired" : "Expires"} {expires.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                        </span>
+                      </div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      className="press min-h-11 shrink-0 border-destructive/40 text-destructive"
+                      disabled={cancelInviteMutation.isPending}
+                      onClick={() => onCancelInvite(inv.id, inv.email)}
+                      aria-label={`Cancel invitation for ${inv.email}`}
+                    >
+                      <Trash2 className="h-4 w-4 sm:mr-2" aria-hidden /><span className="hidden sm:inline">Cancel</span>
+                    </Button>
+                  </div>
+                  {inv.serviceKeys.length > 0 && <div className="mt-3"><ServiceTags keys={inv.serviceKeys} /></div>}
+                </li>
+              );
+            })}
+          </ul>
+        )
+      )}
+
+      <AdminFormSheet
+        open={inviteOpen}
+        onOpenChange={setInviteOpen}
+        title="Invite sub admin"
+        description="An invitation email is sent to this address."
+        onSubmit={submitInvite}
+        submitLabel="Send invitation"
+        saving={inviteMutation.isPending}
+        dirty={!!inviteEmail || inviteKeys.length > 0}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="invite-email">Email address</Label>
+          <Input
+            id="invite-email"
+            type="email"
+            inputMode="email"
+            autoComplete="off"
+            placeholder="e.g. name@example.com"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            onBlur={() => setInviteTouched(true)}
+            aria-invalid={!!emailError}
+          />
+          {emailError && <p role="alert" className="text-sm text-destructive">{emailError}</p>}
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label>Services they can manage</Label>
+            <div className="flex gap-1">
+              <Button type="button" variant="ghost" className="press min-h-11 px-2 text-sm" onClick={() => setInviteKeys([...ALL_SERVICE_KEYS])}>Select all</Button>
+              <Button type="button" variant="ghost" className="press min-h-11 px-2 text-sm" onClick={() => setInviteKeys([])}>Clear</Button>
+            </div>
+          </div>
+          <ServiceSelector selected={inviteKeys} onChange={setInviteKeys} />
+          {keysError ? <p role="alert" className="text-sm text-destructive">{keysError}</p> : <p className="text-sm text-muted-foreground">{inviteKeys.length} selected.</p>}
+        </div>
+        <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">
+          The invited person receives a secure link, sets their own password and verifies with an OTP before getting access. The link expires in 48 hours.
+        </p>
+      </AdminFormSheet>
+
+      <AdminFormSheet
+        open={!!editing}
+        onOpenChange={(o) => { if (!o) setEditing(null); }}
+        title="Edit sub admin"
+        description={editing?.email ?? undefined}
+        onSubmit={submitEdit}
+        submitLabel="Save changes"
+        saving={updateMutation.isPending}
+        dirty={editDirty}
+      >
+        <div className="space-y-2">
+          <Label>Status</Label>
+          <div role="radiogroup" aria-label="Status" className="grid grid-cols-2 gap-2">
+            {(["ACTIVE", "SUSPENDED"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={editStatus === s}
+                onClick={() => setEditStatus(s)}
+                className={cn(
+                  "press min-h-12 rounded-xl border-[1.5px] text-sm font-semibold",
+                  editStatus === s ? (s === "ACTIVE" ? "border-success bg-success/10" : "border-destructive bg-destructive/10") : "border-input bg-card text-muted-foreground",
+                )}
+              >
+                {s === "ACTIVE" ? "Active" : "Suspended"}
+              </button>
+            ))}
+          </div>
+          <p className="text-sm text-muted-foreground">Suspended admins cannot sign in until reactivated.</p>
+        </div>
+        <div className="space-y-2">
+          <Label>Services</Label>
+          <ServiceSelector selected={editKeys} onChange={setEditKeys} />
+          <p className="text-sm text-muted-foreground">{editKeys.length} selected.</p>
+        </div>
+      </AdminFormSheet>
+      {confirmDialog}
     </AdminLayout>
   );
 }

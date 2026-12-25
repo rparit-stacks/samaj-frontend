@@ -1,5 +1,9 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Trash2, Trophy, X } from "lucide-react";
+import { toast } from "sonner";
 import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminPageHeader, AdminFilterBar, AdminListSkeleton, AdminFormSheet, StatusChip, type ChipTone } from "@/components/admin/kit";
 import {
   adminAchieversApi,
   type AchievementAdminSummaryDto,
@@ -7,40 +11,28 @@ import {
   type AchievementFieldItem,
   type AchievementFieldTemplateDto,
 } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, Trophy, RefreshCw, Check, X, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const FILTER_ALL = "__all__";
 
-function statusBadge(s: string) {
-  if (s === "APPROVED") return "bg-emerald-100 text-emerald-800";
-  if (s === "PENDING") return "bg-amber-100 text-amber-800";
-  if (s === "REJECTED") return "bg-red-100 text-red-800";
-  return "bg-slate-100 text-slate-700";
-}
+const STATUS_TONE: Record<string, { label: string; tone: ChipTone }> = {
+  APPROVED: { label: "Approved", tone: "success" },
+  PENDING: { label: "Pending", tone: "warning" },
+  REJECTED: { label: "Rejected", tone: "danger" },
+};
+const chip = (s: string) => {
+  const c = STATUS_TONE[s] ?? { label: s, tone: "neutral" as ChipTone };
+  return <StatusChip label={c.label} tone={c.tone} />;
+};
 
 export default function AdminAchievements() {
   const { confirm, confirmDialog } = useConfirm();
@@ -48,6 +40,7 @@ export default function AdminAchievements() {
   const [status, setStatus] = useState(FILTER_ALL);
   const [page, setPage] = useState(0);
   const [detail, setDetail] = useState<AchievementDetailDto | null>(null);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -63,17 +56,7 @@ export default function AdminAchievements() {
 
   const listQuery = useQuery({
     queryKey: ["admin", "achievements", status, page],
-    queryFn: () =>
-      adminAchieversApi.list({
-        status: status === FILTER_ALL ? undefined : status,
-        page,
-        size: 20,
-      }),
-  });
-
-  const templatesQuery = useQuery({
-    queryKey: ["admin", "achievement-templates"],
-    queryFn: () => adminAchieversApi.listTemplates(false),
+    queryFn: () => adminAchieversApi.list({ status: status === FILTER_ALL ? undefined : status, page, size: 20 }),
   });
 
   const applyDetailToForm = (d: AchievementDetailDto) => {
@@ -87,35 +70,43 @@ export default function AdminAchievements() {
     setEditRejection(d.rejectionReason ?? "");
   };
 
-  const openEdit = async (row: AchievementAdminSummaryDto) => {
-    const d = await adminAchieversApi.get(row.id);
-    applyDetailToForm(d);
-    setEditOpen(true);
+  const openWith = async (row: AchievementAdminSummaryDto, then: () => void) => {
+    setLoadingId(row.id);
+    try {
+      applyDetailToForm(await adminAchieversApi.get(row.id));
+      then();
+    } catch (e) {
+      toast.error(friendlyErrorText(e));
+    } finally {
+      setLoadingId(null);
+    }
+  };
+  const openEdit = (row: AchievementAdminSummaryDto) => openWith(row, () => setEditOpen(true));
+  const openApprove = (row: AchievementAdminSummaryDto) => openWith(row, () => { setMarqueeDays(3); setApproveOpen(true); });
+  const openReject = (row: AchievementAdminSummaryDto) => openWith(row, () => { setRejectReason(""); setRejectOpen(true); });
+
+  const done = (msg: string) => {
+    toast.success(msg);
+    qc.invalidateQueries({ queryKey: ["admin", "achievements"] });
+    qc.invalidateQueries({ queryKey: ["achievers"] });
+    setEditOpen(false);
+    setApproveOpen(false);
+    setRejectOpen(false);
+    setDetail(null);
   };
 
-  const openApprove = async (row: AchievementAdminSummaryDto) => {
-    const d = await adminAchieversApi.get(row.id);
-    applyDetailToForm(d);
-    setMarqueeDays(3);
-    setApproveOpen(true);
-  };
-
-  const openReject = async (row: AchievementAdminSummaryDto) => {
-    const d = await adminAchieversApi.get(row.id);
-    applyDetailToForm(d);
-    setRejectReason("");
-    setRejectOpen(true);
-  };
+  let fieldsJsonError: string | null = null;
+  try {
+    const parsed = JSON.parse(editFieldsJson);
+    if (!Array.isArray(parsed)) fieldsJsonError = "Fields must be a JSON list.";
+  } catch {
+    fieldsJsonError = "This is not valid JSON.";
+  }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!detail) return;
-      let fields: AchievementFieldItem[];
-      try {
-        fields = JSON.parse(editFieldsJson) as AchievementFieldItem[];
-      } catch {
-        throw new Error("Invalid JSON for fields");
-      }
+      const fields = JSON.parse(editFieldsJson) as AchievementFieldItem[];
       return adminAchieversApi.fullUpdate(detail.id, {
         headline: editHeadline.trim(),
         fields,
@@ -126,370 +117,308 @@ export default function AdminAchievements() {
         rejectionReason: editRejection.trim() || null,
       });
     },
-    onSuccess: () => {
-      toast.success("Saved");
-      qc.invalidateQueries({ queryKey: ["admin", "achievements"] });
-      qc.invalidateQueries({ queryKey: ["achievers"] });
-      setEditOpen(false);
-      setDetail(null);
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Save failed"),
+    onSuccess: () => done("Saved"),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const approveMutation = useMutation({
-    mutationFn: () => {
-      if (!detail) return Promise.resolve(null);
-      return adminAchieversApi.approve(detail.id, { marqueeDays, marqueeEnabled: true });
-    },
-    onSuccess: () => {
-      toast.success("Approved");
-      qc.invalidateQueries({ queryKey: ["admin", "achievements"] });
-      qc.invalidateQueries({ queryKey: ["achievers"] });
-      setApproveOpen(false);
-      setEditOpen(false);
-      setDetail(null);
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Approve failed"),
+    mutationFn: () => (detail ? adminAchieversApi.approve(detail.id, { marqueeDays, marqueeEnabled: true }) : Promise.resolve(null)),
+    onSuccess: () => done("Approved"),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const rejectMutation = useMutation({
-    mutationFn: () => {
-      if (!detail) return Promise.resolve(null);
-      return adminAchieversApi.reject(detail.id, rejectReason.trim());
-    },
-    onSuccess: () => {
-      toast.success("Rejected");
-      qc.invalidateQueries({ queryKey: ["admin", "achievements"] });
-      qc.invalidateQueries({ queryKey: ["achievers"] });
-      setRejectOpen(false);
-      setRejectReason("");
-      setEditOpen(false);
-      setDetail(null);
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Reject failed"),
+    mutationFn: () => (detail ? adminAchieversApi.reject(detail.id, rejectReason.trim()) : Promise.resolve(null)),
+    onSuccess: () => done("Rejected"),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => adminAchieversApi.delete(id),
-    onSuccess: () => {
-      toast.success("Deleted");
-      qc.invalidateQueries({ queryKey: ["admin", "achievements"] });
-      qc.invalidateQueries({ queryKey: ["achievers"] });
-      setEditOpen(false);
-      setDetail(null);
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Delete failed"),
+    onSuccess: () => done("Deleted"),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
+
+  const askDelete = async () => {
+    if (!detail) return;
+    const ok = await confirm({ title: "Delete this achievement?", description: "This cannot be undone.", confirmLabel: "Delete", destructive: true });
+    if (ok) deleteMutation.mutate(detail.id);
+  };
+
+  const rows = listQuery.data?.content ?? [];
+
+  const rowActions = (row: AchievementAdminSummaryDto) => (
+    <div className="flex items-center gap-1">
+      {loadingId === row.id && <Loader2 className="mr-1 h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />}
+      <Button variant="outline" size="icon" className="press h-11 w-11" aria-label={`Edit ${row.headline}`} disabled={loadingId != null} onClick={() => openEdit(row)}><Pencil className="h-4 w-4" /></Button>
+      <Button variant="outline" size="icon" className="press h-11 w-11 text-success" aria-label={`Approve ${row.headline}`} disabled={loadingId != null} onClick={() => openApprove(row)}><Check className="h-4 w-4" /></Button>
+      <Button variant="outline" size="icon" className="press h-11 w-11 text-destructive" aria-label={`Reject ${row.headline}`} disabled={loadingId != null} onClick={() => openReject(row)}><X className="h-4 w-4" /></Button>
+    </div>
+  );
 
   return (
     <AdminLayout>
-      {confirmDialog}
-      <div className="max-w-6xl mx-auto space-y-6 pb-10">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <Trophy className="h-7 w-7 text-amber-600" />
-            Achievers
-          </h1>
-          <p className="text-slate-600 mt-1">Moderate submissions, marquee window, and reusable field templates.</p>
-        </div>
+      <AdminPageHeader title="Achievers" description="Review submissions, schedule the home marquee and manage field templates." />
 
-        <Tabs defaultValue="achievements">
-          <TabsList>
-            <TabsTrigger value="achievements">Achievements</TabsTrigger>
-            <TabsTrigger value="templates">Field templates</TabsTrigger>
-          </TabsList>
+      <Tabs defaultValue="achievements" className="space-y-4">
+        <TabsList className="h-auto w-full justify-start gap-1 rounded-xl p-1 sm:w-auto">
+          <TabsTrigger value="achievements" className="min-h-10 flex-1 sm:flex-none">Achievements</TabsTrigger>
+          <TabsTrigger value="templates" className="min-h-10 flex-1 sm:flex-none">Field templates</TabsTrigger>
+        </TabsList>
 
-          <TabsContent value="achievements" className="space-y-4 mt-4">
-            <Card>
-              <CardHeader className="pb-3 flex flex-row flex-wrap items-end gap-3 justify-between">
-                <CardTitle className="text-base">Queue</CardTitle>
-                <div className="flex flex-wrap gap-2 items-center">
-                  <Select value={status} onValueChange={(v) => { setStatus(v); setPage(0); }}>
-                    <SelectTrigger className="w-[160px] h-9">
-                      <SelectValue placeholder="Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={FILTER_ALL}>All statuses</SelectItem>
-                      <SelectItem value="PENDING">Pending</SelectItem>
-                      <SelectItem value="APPROVED">Approved</SelectItem>
-                      <SelectItem value="REJECTED">Rejected</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Button variant="outline" size="sm" className="h-9" onClick={() => listQuery.refetch()}>
-                    <RefreshCw className="h-4 w-4" />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {listQuery.isLoading ? (
-                  <div className="flex justify-center py-12 text-slate-500">
-                    <Loader2 className="h-6 w-6 animate-spin" />
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {(listQuery.data?.content ?? []).map((row) => (
-                      <div
-                        key={row.id}
-                        className="flex flex-wrap items-center gap-3 p-3 rounded-lg border border-slate-200 bg-white"
-                      >
-                        <div className="flex-1 min-w-[200px]">
-                          <p className="font-medium text-slate-900 line-clamp-1">{row.headline}</p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {row.userName || "—"} · {row.userEmail}
-                          </p>
-                        </div>
-                        <Badge className={statusBadge(row.status)}>{row.status}</Badge>
-                        <div className="flex gap-1">
-                          <Button size="sm" variant="outline" onClick={() => void openEdit(row)}>
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-emerald-700"
-                            onClick={() => void openApprove(row)}
-                          >
-                            <Check className="h-4 w-4" />
-                          </Button>
-                          <Button size="sm" variant="outline" className="text-red-600" onClick={() => void openReject(row)}>
-                            <X className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                    {listQuery.data?.content.length === 0 && (
-                      <p className="text-center text-slate-500 py-8 text-sm">No achievements.</p>
-                    )}
-                  </div>
-                )}
-                {listQuery.data && listQuery.data.totalPages > 1 && (
-                  <div className="flex justify-between items-center mt-4 text-sm text-slate-600">
-                    <span>
-                      Page {listQuery.data.number + 1} / {listQuery.data.totalPages}
-                    </span>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="outline" disabled={page <= 0} onClick={() => setPage((p) => p - 1)}>
-                        Prev
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={page + 1 >= listQuery.data.totalPages}
-                        onClick={() => setPage((p) => p + 1)}
-                      >
-                        Next
-                      </Button>
+        <TabsContent value="achievements" className="mt-0">
+          <AdminFilterBar>
+            <Select value={status} onValueChange={(v) => { setStatus(v); setPage(0); }}>
+              <SelectTrigger aria-label="Filter by status" className="w-full sm:w-48"><SelectValue placeholder="Status" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={FILTER_ALL}>All statuses</SelectItem>
+                <SelectItem value="PENDING">Pending</SelectItem>
+                <SelectItem value="APPROVED">Approved</SelectItem>
+                <SelectItem value="REJECTED">Rejected</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button variant="outline" className="press min-h-11" onClick={() => listQuery.refetch()} disabled={listQuery.isRefetching}>
+              <RefreshCw className={`mr-2 h-4 w-4 ${listQuery.isRefetching ? "animate-spin" : ""}`} /> Refresh
+            </Button>
+          </AdminFilterBar>
+
+          {listQuery.isLoading ? (
+            <AdminListSkeleton />
+          ) : listQuery.isError ? (
+            <ErrorState error={listQuery.error} onRetry={() => listQuery.refetch()} retrying={listQuery.isRefetching} />
+          ) : rows.length === 0 ? (
+            <EmptyState
+              icon={<Trophy className="h-8 w-8 text-primary" />}
+              title="No achievements here"
+              description={status === FILTER_ALL ? "Member submissions will appear here for review." : "Nothing with this status. Try another filter."}
+              action={status === FILTER_ALL ? undefined : { label: "Show all", onClick: () => setStatus(FILTER_ALL) }}
+            />
+          ) : (
+            <>
+              <ul className="space-y-3">
+                {rows.map((row, i) => (
+                  <li key={row.id} className="rise-in flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:flex-row sm:items-center" style={{ "--i": Math.min(i, 8) } as React.CSSProperties}>
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 font-semibold">{row.headline}</p>
+                      <p className="mt-0.5 truncate text-sm text-muted-foreground">{[row.userName, row.userEmail].filter(Boolean).join(" · ")}</p>
                     </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="templates" className="mt-4">
-            <AdminTemplatesPanel />
-          </TabsContent>
-        </Tabs>
-
-        <Dialog open={editOpen} onOpenChange={setEditOpen}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Edit achievement</DialogTitle>
-            </DialogHeader>
-            {detail && (
-              <div className="space-y-3 py-2">
-                <div>
-                  <Label>Headline</Label>
-                  <Input value={editHeadline} onChange={(e) => setEditHeadline(e.target.value)} className="mt-1" />
-                </div>
-                <div>
-                  <Label>Status</Label>
-                  <Select value={editStatus} onValueChange={setEditStatus}>
-                    <SelectTrigger className="mt-1">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="PENDING">PENDING</SelectItem>
-                      <SelectItem value="APPROVED">APPROVED</SelectItem>
-                      <SelectItem value="REJECTED">REJECTED</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="mEn"
-                    checked={editMarqueeEnabled}
-                    onChange={(e) => setEditMarqueeEnabled(e.target.checked)}
-                  />
-                  <Label htmlFor="mEn">Marquee enabled</Label>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <Label>Marquee start (local)</Label>
-                    <Input
-                      type="datetime-local"
-                      value={editMarqueeStart}
-                      onChange={(e) => setEditMarqueeStart(e.target.value)}
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label>Marquee end (local)</Label>
-                    <Input
-                      type="datetime-local"
-                      value={editMarqueeEnd}
-                      onChange={(e) => setEditMarqueeEnd(e.target.value)}
-                      className="mt-1"
-                    />
+                    <div className="flex items-center justify-between gap-3 sm:justify-end">
+                      {chip(row.status)}
+                      {rowActions(row)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {listQuery.data && listQuery.data.totalPages > 1 && (
+                <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
+                  <span>Page {listQuery.data.number + 1} of {listQuery.data.totalPages}</span>
+                  <div className="flex gap-2">
+                    <Button variant="outline" className="press min-h-11" disabled={page <= 0} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Prev</Button>
+                    <Button variant="outline" className="press min-h-11" disabled={page + 1 >= listQuery.data.totalPages} onClick={() => setPage((p) => p + 1)}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button>
                   </div>
                 </div>
-                <div>
-                  <Label>Rejection reason (if rejected)</Label>
-                  <Textarea value={editRejection} onChange={(e) => setEditRejection(e.target.value)} className="mt-1" rows={2} />
-                </div>
-                <div>
-                  <Label>Fields JSON</Label>
-                  <Textarea value={editFieldsJson} onChange={(e) => setEditFieldsJson(e.target.value)} className="mt-1 font-mono text-xs" rows={10} />
-                </div>
-              </div>
-            )}
-            <DialogFooter className="flex-wrap gap-2">
-              <Button
-                variant="destructive"
-                onClick={async () => {
-                  if (!detail) return;
-                  const ok = await confirm({
-                    title: "Delete this achievement?",
-                    description: "This cannot be undone.",
-                    confirmLabel: "Delete",
-                    destructive: true,
-                  });
-                  if (ok) deleteMutation.mutate(detail.id);
-                }}
-                disabled={deleteMutation.isPending || !detail}
-              >
-                <Trash2 className="h-4 w-4 mr-1" />
-                Delete
-              </Button>
-              <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-                {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save changes"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+              )}
+            </>
+          )}
+        </TabsContent>
 
-        <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Approve &amp; schedule marquee</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-2 py-2">
-              <Label>Visible on homepage marquee for (days)</Label>
-              <Input
-                type="number"
-                min={1}
-                max={30}
-                value={marqueeDays}
-                onChange={(e) => setMarqueeDays(Number(e.target.value) || 3)}
-              />
-              <p className="text-xs text-slate-500">Default 3 days from approval time.</p>
-            </div>
-            <DialogFooter>
-              <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending}>
-                {approveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Approve"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <TabsContent value="templates" className="mt-0">
+          <AdminTemplatesPanel />
+        </TabsContent>
+      </Tabs>
 
-        <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Reject achievement</DialogTitle>
-            </DialogHeader>
-            <Textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="Reason…" rows={3} />
-            <DialogFooter>
-              <Button variant="destructive" onClick={() => rejectMutation.mutate()} disabled={!rejectReason.trim() || rejectMutation.isPending}>
-                Reject
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
+      <AdminFormSheet
+        open={editOpen}
+        onOpenChange={(o) => { setEditOpen(o); if (!o) setDetail(null); }}
+        title="Edit achievement"
+        onSubmit={() => saveMutation.mutate()}
+        saving={saveMutation.isPending}
+        submitDisabled={!editHeadline.trim() || !!fieldsJsonError}
+        dirty={!!detail}
+      >
+        <section className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor="a-head">Headline</Label>
+            <Input id="a-head" value={editHeadline} onChange={(e) => setEditHeadline(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="a-status">Status</Label>
+            <Select value={editStatus} onValueChange={setEditStatus}>
+              <SelectTrigger id="a-status"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="PENDING">Pending</SelectItem>
+                <SelectItem value="APPROVED">Approved</SelectItem>
+                <SelectItem value="REJECTED">Rejected</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="a-rej">Rejection reason (optional)</Label>
+            <Textarea id="a-rej" value={editRejection} onChange={(e) => setEditRejection(e.target.value)} rows={2} />
+          </div>
+        </section>
+        <section className="space-y-5 border-t border-border pt-5">
+          <h3 className="font-semibold">Home marquee</h3>
+          <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border px-4">
+            <span className="text-sm font-medium">Show on home marquee</span>
+            <input type="checkbox" className="h-5 w-5 accent-primary" checked={editMarqueeEnabled} onChange={(e) => setEditMarqueeEnabled(e.target.checked)} />
+          </label>
+          <div className="space-y-2">
+            <Label htmlFor="a-ms">Starts (optional)</Label>
+            <Input id="a-ms" type="datetime-local" value={editMarqueeStart} onChange={(e) => setEditMarqueeStart(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="a-me">Ends (optional)</Label>
+            <Input id="a-me" type="datetime-local" value={editMarqueeEnd} onChange={(e) => setEditMarqueeEnd(e.target.value)} />
+          </div>
+        </section>
+        <section className="space-y-2 border-t border-border pt-5">
+          <Label htmlFor="a-json">Fields (advanced, JSON)</Label>
+          <Textarea id="a-json" value={editFieldsJson} onChange={(e) => setEditFieldsJson(e.target.value)} rows={8} className="font-mono text-sm" aria-invalid={!!fieldsJsonError} />
+          {fieldsJsonError ? <p role="alert" className="text-sm text-destructive">{fieldsJsonError}</p> : <p className="text-sm text-muted-foreground">The details the member filled in. Edit only to correct mistakes.</p>}
+        </section>
+        <div className="border-t border-border pt-4">
+          <Button type="button" variant="outline" className="press min-h-11 w-full text-destructive sm:w-auto" onClick={askDelete} disabled={deleteMutation.isPending || !detail}>
+            {deleteMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />} Delete achievement
+          </Button>
+        </div>
+      </AdminFormSheet>
+
+      <AdminFormSheet
+        open={approveOpen}
+        onOpenChange={(o) => { setApproveOpen(o); if (!o) setDetail(null); }}
+        title="Approve and schedule marquee"
+        description={detail?.headline}
+        onSubmit={() => approveMutation.mutate()}
+        saving={approveMutation.isPending}
+        submitLabel="Approve"
+      >
+        <div className="space-y-2">
+          <Label htmlFor="a-days">Show on home marquee for (days)</Label>
+          <Input id="a-days" type="number" inputMode="numeric" min={1} max={30} value={marqueeDays} onChange={(e) => setMarqueeDays(Math.min(30, Math.max(1, Number(e.target.value) || 1)))} />
+          <p className="text-sm text-muted-foreground">Counted from now. Between 1 and 30 days.</p>
+        </div>
+      </AdminFormSheet>
+
+      <AdminFormSheet
+        open={rejectOpen}
+        onOpenChange={(o) => { setRejectOpen(o); if (!o) setDetail(null); }}
+        title="Reject achievement"
+        description={detail?.headline}
+        onSubmit={() => rejectMutation.mutate()}
+        saving={rejectMutation.isPending}
+        submitLabel="Reject"
+        submitDisabled={!rejectReason.trim()}
+        dirty={!!rejectReason.trim()}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="a-reason">Reason</Label>
+          <Textarea id="a-reason" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} rows={4} placeholder="e.g. The certificate photo is unreadable" />
+          <p className="text-sm text-muted-foreground">The member will see this reason.</p>
+        </div>
+      </AdminFormSheet>
+      {confirmDialog}
     </AdminLayout>
   );
 }
 
 function AdminTemplatesPanel() {
   const qc = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
   const q = useQuery({
     queryKey: ["admin", "achievement-templates"],
     queryFn: () => adminAchieversApi.listTemplates(false),
   });
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [schema, setSchema] = useState(
     '[\n  { "type": "TEXT", "label": "Award / title" },\n  { "type": "DATE", "label": "Date" },\n  { "type": "LONG_TEXT", "label": "Details" }\n]',
   );
+
+  let schemaError: string | null = null;
+  try {
+    if (!Array.isArray(JSON.parse(schema))) schemaError = "Schema must be a JSON list.";
+  } catch {
+    schemaError = "This is not valid JSON.";
+  }
 
   const createMut = useMutation({
     mutationFn: () => adminAchieversApi.createTemplate({ name: name.trim(), schemaJson: schema }),
     onSuccess: () => {
       toast.success("Template created");
       setName("");
+      setOpen(false);
       qc.invalidateQueries({ queryKey: ["admin", "achievement-templates"] });
       qc.invalidateQueries({ queryKey: ["achievers", "field-templates"] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const delMut = useMutation({
     mutationFn: (id: string) => adminAchieversApi.deleteTemplate(id),
     onSuccess: () => {
-      toast.success("Removed");
+      toast.success("Template removed");
       qc.invalidateQueries({ queryKey: ["admin", "achievement-templates"] });
       qc.invalidateQueries({ queryKey: ["achievers", "field-templates"] });
     },
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Reusable layouts</CardTitle>
-        <p className="text-sm text-slate-600">
-          JSON array of <code className="text-xs bg-slate-100 px-1 rounded">type</code> +{" "}
-          <code className="text-xs bg-slate-100 px-1 rounded">label</code> only (no values). Types: TEXT, LONG_TEXT, DATE, LINK, IMAGE.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="space-y-2 border border-slate-200 rounded-lg p-4 bg-slate-50/50">
-          <Label>New template name</Label>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sports achievement" />
-          <Label>Schema JSON</Label>
-          <Textarea value={schema} onChange={(e) => setSchema(e.target.value)} rows={8} className="font-mono text-xs" />
-          <Button onClick={() => name.trim() && createMut.mutate()} disabled={createMut.isPending || !name.trim()}>
-            {createMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create template"}
-          </Button>
-        </div>
+  const askDelete = async (t: AchievementFieldTemplateDto) => {
+    const ok = await confirm({ title: `Remove "${t.name}"?`, description: "Members will no longer see this layout.", confirmLabel: "Remove", destructive: true });
+    if (ok) delMut.mutate(t.id);
+  };
 
-        {q.isLoading ? (
-          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
-        ) : (
-          <div className="space-y-2">
-            {(q.data ?? []).map((t: AchievementFieldTemplateDto) => (
-              <div key={t.id} className="flex items-start justify-between gap-2 p-3 border rounded-lg bg-white">
-                <div>
-                  <p className="font-medium">{t.name}</p>
-                  <p className="text-xs text-slate-500">{t.active ? "Active" : "Inactive"}</p>
-                </div>
-                <Button size="sm" variant="ghost" className="text-red-600" onClick={() => delMut.mutate(t.id)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-muted-foreground">Reusable layouts members pick when submitting an achievement. Types: TEXT, LONG_TEXT, DATE, LINK, IMAGE.</p>
+        <Button className="press min-h-11 shrink-0" onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" /> New template</Button>
+      </div>
+
+      {q.isLoading ? (
+        <AdminListSkeleton rows={3} />
+      ) : q.isError ? (
+        <ErrorState error={q.error} onRetry={() => q.refetch()} retrying={q.isRefetching} />
+      ) : (q.data ?? []).length === 0 ? (
+        <EmptyState icon="file" title="No templates yet" description="Create a layout so members can submit achievements with the right fields." action={{ label: "New template", onClick: () => setOpen(true) }} />
+      ) : (
+        <ul className="space-y-2">
+          {(q.data ?? []).map((t: AchievementFieldTemplateDto) => (
+            <li key={t.id} className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3 pl-4">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{t.name}</p>
+                <StatusChip label={t.active ? "Active" : "Inactive"} tone={t.active ? "success" : "neutral"} className="mt-1" />
               </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+              <Button variant="outline" size="icon" className="press h-11 w-11 shrink-0 text-destructive" aria-label={`Remove ${t.name}`} disabled={delMut.isPending} onClick={() => askDelete(t)}>
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <AdminFormSheet
+        open={open}
+        onOpenChange={setOpen}
+        title="New field template"
+        onSubmit={() => createMut.mutate()}
+        saving={createMut.isPending}
+        dirty={!!name.trim()}
+        submitLabel="Create template"
+        submitDisabled={!name.trim() || !!schemaError}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="t-name">Template name</Label>
+          <Input id="t-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sports achievement" />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="t-schema">Fields (JSON list)</Label>
+          <Textarea id="t-schema" value={schema} onChange={(e) => setSchema(e.target.value)} rows={8} className="font-mono text-sm" aria-invalid={!!schemaError} />
+          {schemaError ? <p role="alert" className="text-sm text-destructive">{schemaError}</p> : <p className="text-sm text-muted-foreground">Each item needs a type and a label, with no values.</p>}
+        </div>
+      </AdminFormSheet>
+      {confirmDialog}
+    </div>
   );
 }

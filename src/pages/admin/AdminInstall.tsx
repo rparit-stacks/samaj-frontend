@@ -8,6 +8,8 @@ import { CheckCircle2, Eye, EyeOff, Loader2, Shield, Wrench } from "lucide-react
 import { toast } from "sonner";
 import { fetchSetupStatus, postParentAdminSetup } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { friendlyErrorText } from "@/lib/errors";
+import { ErrorState } from "@/components/ui/error-state";
 
 const MIN_LEN = 8;
 
@@ -67,6 +69,8 @@ function PasswordInput({
 export default function AdminInstall() {
   const navigate = useNavigate();
   const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [checkTick, setCheckTick] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [done, setDone] = useState(false);
@@ -76,16 +80,16 @@ export default function AdminInstall() {
 
   useEffect(() => {
     let cancelled = false;
+    setChecking(true);
+    setCheckError(null);
     (async () => {
       try {
         const { setupRequired } = await fetchSetupStatus();
         if (!cancelled && !setupRequired) {
           navigate("/admin/login", { replace: true });
         }
-      } catch {
-        if (!cancelled) {
-          toast.error("Server unreachable. Check API URL (VITE_API_URL) and that the backend is running.");
-        }
+      } catch (err) {
+        if (!cancelled) setCheckError(err);
       } finally {
         if (!cancelled) setChecking(false);
       }
@@ -93,7 +97,7 @@ export default function AdminInstall() {
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, checkTick]);
 
   const strength = useMemo(() => strengthOf(form.password), [form.password]);
   const mismatch = form.confirm.length > 0 && form.password !== form.confirm;
@@ -115,7 +119,7 @@ export default function AdminInstall() {
       toast.success("Parent admin created. Sign in with your email and password.");
       setDone(true);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Setup failed";
+      const msg = friendlyErrorText(err);
       setFormError(msg);
       toast.error(msg);
     } finally {
@@ -141,6 +145,19 @@ export default function AdminInstall() {
           <Skeleton className="h-12 w-full rounded-xl" />
           <Skeleton className="h-12 w-full rounded-xl" />
         </div>
+      </div>,
+    );
+  }
+
+  if (checkError != null) {
+    return shell(
+      <div className="rounded-2xl border border-border/70 bg-card">
+        <ErrorState
+          error={checkError}
+          title="Could not reach the server"
+          message="We could not check whether setup is needed. Check your connection and try again."
+          onRetry={() => setCheckTick((t) => t + 1)}
+        />
       </div>,
     );
   }

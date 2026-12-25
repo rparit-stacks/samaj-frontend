@@ -1,79 +1,43 @@
 import { useMemo, useState } from "react";
-import {
-  Search,
-  Plus,
-  MoreVertical,
-  Eye,
-  Edit,
-  Trash2,
-  Pin,
-  PinOff,
-  FileText,
-  Newspaper,
-  Loader2,
-} from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Eye, FileText, Newspaper, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminPageHeader, AdminFilterBar, AdminListSkeleton, AdminFormSheet, StatusChip } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { adminNewsApi, adminDocumentsApi, type NewsCategory, type NewsItem } from "@/lib/api";
-import { Link } from "react-router-dom";
-import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "sonner";
+import { friendlyErrorText } from "@/lib/errors";
 
 export default function AdminContent() {
   const queryClient = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
   const [searchQuery, setSearchQuery] = useState("");
-  const [deleteId, setDeleteId] = useState<number | null>(null);
   const [editItem, setEditItem] = useState<NewsItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editSummary, setEditSummary] = useState("");
   const [editCategoryId, setEditCategoryId] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const { data: newsPage, isLoading: newsLoading, isError: newsError } = useQuery({
+  const newsQuery = useQuery({
     queryKey: ["admin", "news", "list"],
     queryFn: () => adminNewsApi.list({ page: 0, size: 100 }),
   });
+  const newsPage = newsQuery.data;
 
   const { data: newsCategories } = useQuery({
     queryKey: ["admin", "news", "categories"],
     queryFn: () => adminNewsApi.listCategories(),
   });
 
-  const { data: pendingDocs, isLoading: pendingDocsLoading } = useQuery({
+  const { data: pendingDocs, isLoading: pendingDocsLoading, isError: pendingDocsError } = useQuery({
     queryKey: ["admin", "documents", "pending"],
     queryFn: adminDocumentsApi.listPending,
   });
@@ -84,39 +48,32 @@ export default function AdminContent() {
   };
 
   const pinMutation = useMutation({
-    mutationFn: ({ id, pin }: { id: number; pin: boolean }) =>
-      pin ? adminNewsApi.pin(id) : adminNewsApi.unpin(id),
+    mutationFn: ({ id, pin }: { id: number; pin: boolean }) => (pin ? adminNewsApi.pin(id) : adminNewsApi.unpin(id)),
     onSuccess: () => {
       invalidateNews();
-      toast.success("Updated pin status");
+      toast.success("Pin status updated");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => adminNewsApi.delete(id),
     onSuccess: () => {
       invalidateNews();
-      setDeleteId(null);
       toast.success("Article deleted");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({
-      id,
-      body,
-    }: {
-      id: number;
-      body: { title: string; summary: string; categoryId: number };
-    }) => adminNewsApi.update(id, body),
+    mutationFn: ({ id, body }: { id: number; body: { title: string; summary: string; categoryId: number } }) =>
+      adminNewsApi.update(id, body),
     onSuccess: () => {
       invalidateNews();
       setEditItem(null);
       toast.success("Article updated");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const filteredNews = useMemo(() => {
@@ -127,7 +84,7 @@ export default function AdminContent() {
       (n) =>
         (n.title ?? "").toLowerCase().includes(q) ||
         (n.summary ?? "").toLowerCase().includes(q) ||
-        (n.content ?? "").toLowerCase().includes(q)
+        (n.content ?? "").toLowerCase().includes(q),
     );
   }, [newsPage, searchQuery]);
 
@@ -136,253 +93,200 @@ export default function AdminContent() {
     setEditTitle(item.title);
     setEditSummary(item.summary ?? "");
     setEditCategoryId(String(item.categoryId ?? ""));
+    setFormError(null);
   };
+
+  const dirty =
+    !!editItem &&
+    (editTitle !== editItem.title ||
+      editSummary !== (editItem.summary ?? "") ||
+      editCategoryId !== String(editItem.categoryId ?? ""));
 
   const saveEdit = () => {
     if (!editItem) return;
     const cat = Number(editCategoryId);
     if (!editTitle.trim() || !Number.isFinite(cat) || cat < 1) {
-      toast.error("Title and category are required");
+      setFormError("Title and category are required.");
       return;
     }
+    setFormError(null);
     updateMutation.mutate({
       id: editItem.id,
       body: { title: editTitle.trim(), summary: editSummary.trim(), categoryId: cat },
     });
   };
 
+  const askDelete = async (item: NewsItem) => {
+    const ok = await confirm({
+      title: "Delete this article?",
+      description: `"${item.title}" will be removed for everyone. This cannot be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate(item.id);
+  };
+
+  const rowActions = (item: NewsItem) => (
+    <div className="flex items-center gap-1">
+      <Button asChild variant="ghost" size="icon" className="press h-11 w-11" aria-label={`View ${item.title}`}>
+        <Link to={`/news/${item.id}`}><Eye className="h-4 w-4" /></Link>
+      </Button>
+      <Button variant="ghost" size="icon" className="press h-11 w-11" aria-label={`Edit ${item.title}`} onClick={() => openEdit(item)}>
+        <Pencil className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="press h-11 w-11"
+        aria-label={item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`}
+        disabled={pinMutation.isPending}
+        onClick={() => pinMutation.mutate({ id: item.id, pin: !item.pinned })}
+      >
+        {item.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="press h-11 w-11 text-destructive"
+        aria-label={`Delete ${item.title}`}
+        disabled={deleteMutation.isPending}
+        onClick={() => askDelete(item)}
+      >
+        <Trash2 className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+
   return (
     <AdminLayout>
-      <div className="space-y-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Content management</h1>
-            <p className="text-slate-600">
-              Manage news articles and the document approval queue. Uses live APIs via the gateway.
-            </p>
-          </div>
-          <Button className="bg-slate-900 hover:bg-slate-800 text-white" asChild>
-            <Link to="/admin/news/new" className="inline-flex items-center">
-              <Plus className="h-4 w-4 mr-2" />
-              Create news
-            </Link>
+      <AdminPageHeader
+        title="News & content"
+        description="Publish news articles and review the document approval queue."
+        actions={
+          <Button asChild className="press min-h-11">
+            <Link to="/admin/news/new"><Plus className="mr-2 h-4 w-4" /> Create news</Link>
           </Button>
-        </div>
+        }
+      />
 
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-          <Input
-            placeholder="Search news…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-10 bg-white border-slate-300 text-slate-900"
-          />
-        </div>
+      <Tabs defaultValue="news" className="space-y-4">
+        <TabsList className="h-auto w-full justify-start gap-1 rounded-xl p-1 sm:w-auto">
+          <TabsTrigger value="news" className="min-h-10 flex-1 gap-2 sm:flex-none">
+            <Newspaper className="h-4 w-4" aria-hidden /> News
+          </TabsTrigger>
+          <TabsTrigger value="documents" className="min-h-10 flex-1 gap-2 sm:flex-none">
+            <FileText className="h-4 w-4" aria-hidden /> Documents
+            {!pendingDocsLoading && !pendingDocsError && (pendingDocs?.length ?? 0) > 0 ? ` (${pendingDocs?.length})` : ""}
+          </TabsTrigger>
+        </TabsList>
 
-        <Tabs defaultValue="news" className="space-y-4">
-          <TabsList className="bg-slate-100 border border-slate-200">
-            <TabsTrigger value="news" className="data-[state=active]:bg-white">
-              <Newspaper className="h-4 w-4 mr-2" />
-              News articles
-            </TabsTrigger>
-            <TabsTrigger value="documents" className="data-[state=active]:bg-white">
-              <FileText className="h-4 w-4 mr-2" />
-              Documents ({pendingDocs?.length ?? 0} pending)
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="news">
-            <Card className="bg-white border-slate-200 shadow-sm">
-              <CardContent className="p-0">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50">
-                      <th className="text-left p-4 text-slate-600 font-medium">Title</th>
-                      <th className="text-left p-4 text-slate-600 font-medium">Category</th>
-                      <th className="text-left p-4 text-slate-600 font-medium">Pinned</th>
-                      <th className="text-right p-4 text-slate-600 font-medium">Actions</th>
+        <TabsContent value="news" className="mt-0">
+          <AdminFilterBar search={searchQuery} onSearchChange={setSearchQuery} searchPlaceholder="Search news" />
+          {newsQuery.isLoading ? (
+            <AdminListSkeleton />
+          ) : newsQuery.isError ? (
+            <ErrorState error={newsQuery.error} onRetry={() => newsQuery.refetch()} retrying={newsQuery.isRefetching} />
+          ) : filteredNews.length === 0 ? (
+            <EmptyState
+              icon="news"
+              title={searchQuery ? "No matching articles" : "No news yet"}
+              description={searchQuery ? "Try a different search." : "Create the first article to show it on the member home screen."}
+              action={searchQuery ? { label: "Clear search", onClick: () => setSearchQuery("") } : undefined}
+            />
+          ) : (
+            <>
+              {/* Phones: stacked cards */}
+              <ul className="space-y-3 md:hidden">
+                {filteredNews.map((item, i) => (
+                  <li key={item.id} className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm" style={{ "--i": Math.min(i, 8) } as React.CSSProperties}>
+                    <p className="font-semibold text-foreground">{item.title}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                      <span>{item.categoryName || "Uncategorised"}</span>
+                      {item.pinned && <StatusChip label="Pinned" tone="primary" />}
+                    </div>
+                    <div className="-mb-1 mt-2 flex justify-end">{rowActions(item)}</div>
+                  </li>
+                ))}
+              </ul>
+              {/* Desktop: table */}
+              <div className="hidden overflow-hidden rounded-2xl border border-border bg-card md:block">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/60 text-left text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="p-4 font-medium">Title</th>
+                      <th scope="col" className="p-4 font-medium">Category</th>
+                      <th scope="col" className="p-4 font-medium">Status</th>
+                      <th scope="col" className="p-4 text-right font-medium">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {newsLoading ? (
-                      <tr>
-                        <td className="p-4" colSpan={4}>
-                          <div className="space-y-2">
-                            <Skeleton className="h-5 w-2/3" />
-                            <Skeleton className="h-5 w-1/2" />
-                          </div>
-                        </td>
+                    {filteredNews.map((item) => (
+                      <tr key={item.id} className="border-t border-border/60">
+                        <td className="p-4 font-medium text-foreground">{item.title}</td>
+                        <td className="p-4 text-muted-foreground">{item.categoryName || "Uncategorised"}</td>
+                        <td className="p-4">{item.pinned ? <StatusChip label="Pinned" tone="primary" /> : <StatusChip label="Standard" />}</td>
+                        <td className="p-4"><div className="flex justify-end">{rowActions(item)}</div></td>
                       </tr>
-                    ) : newsError ? (
-                      <tr>
-                        <td className="p-6 text-slate-600" colSpan={4}>
-                          Failed to load news. Ensure you have NEWS admin permission and the News service is
-                          running.
-                        </td>
-                      </tr>
-                    ) : filteredNews.length === 0 ? (
-                      <tr>
-                        <td className="p-6 text-slate-600" colSpan={4}>
-                          No news found.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredNews.map((item) => (
-                        <tr key={item.id} className="border-b border-slate-100 hover:bg-slate-50/80">
-                          <td className="p-4">
-                            <p className="text-slate-900 font-medium">{item.title}</p>
-                          </td>
-                          <td className="p-4 text-slate-700">{item.categoryName || item.categoryId || "—"}</td>
-                          <td className="p-4 text-slate-700">{item.pinned ? "Yes" : "No"}</td>
-                          <td className="p-4 text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <button type="button" className="p-2 hover:bg-slate-100 rounded-lg">
-                                  <MoreVertical className="h-4 w-4 text-slate-500" />
-                                </button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="bg-white border-slate-200">
-                                <DropdownMenuItem className="text-slate-800 focus:bg-slate-100" asChild>
-                                  <Link to={`/news/${item.id}`}>
-                                    <Eye className="h-4 w-4 mr-2" /> View
-                                  </Link>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  className="text-slate-800 focus:bg-slate-100"
-                                  onClick={() => openEdit(item)}
-                                >
-                                  <Edit className="h-4 w-4 mr-2" /> Quick edit
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  className="text-slate-800 focus:bg-slate-100"
-                                  disabled={pinMutation.isPending}
-                                  onClick={() =>
-                                    pinMutation.mutate({ id: item.id, pin: !item.pinned })
-                                  }
-                                >
-                                  {item.pinned ? (
-                                    <>
-                                      <PinOff className="h-4 w-4 mr-2" /> Unpin
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Pin className="h-4 w-4 mr-2" /> Pin
-                                    </>
-                                  )}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  className="text-red-600 focus:bg-red-50"
-                                  onClick={() => setDeleteId(item.id)}
-                                >
-                                  <Trash2 className="h-4 w-4 mr-2" /> Delete
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </td>
-                        </tr>
-                      ))
-                    )}
+                    ))}
                   </tbody>
                 </table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="documents">
-            <Card className="bg-white border-slate-200 shadow-sm">
-              <CardContent className="p-6">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-slate-900 font-semibold">Document approvals</p>
-                    <p className="text-slate-600 text-sm">
-                      Pending:{" "}
-                      <span className="font-semibold">
-                        {pendingDocsLoading ? "…" : (pendingDocs?.length ?? 0)}
-                      </span>
-                    </p>
-                  </div>
-                  <Button className="bg-slate-900 hover:bg-slate-800 text-white" asChild>
-                    <Link to="/admin/documents">Review &amp; approve</Link>
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-
-        <AlertDialog open={deleteId != null} onOpenChange={() => setDeleteId(null)}>
-          <AlertDialogContent className="bg-white border-slate-200">
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete this article?</AlertDialogTitle>
-              <AlertDialogDescription className="text-slate-600">
-                This cannot be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel className="border-slate-300">Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-red-600 hover:bg-red-700"
-                onClick={() => deleteId != null && deleteMutation.mutate(deleteId)}
-                disabled={deleteMutation.isPending}
-              >
-                {deleteMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Delete"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        <Dialog open={editItem != null} onOpenChange={(o) => !o && setEditItem(null)}>
-          <DialogContent className="bg-white border-slate-200 sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Edit article</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div>
-                <Label className="text-slate-700">Title</Label>
-                <Input
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="bg-white border-slate-300 text-slate-900 mt-1"
-                />
               </div>
-              <div>
-                <Label className="text-slate-700">Summary</Label>
-                <Input
-                  value={editSummary}
-                  onChange={(e) => setEditSummary(e.target.value)}
-                  className="bg-white border-slate-300 text-slate-900 mt-1"
-                />
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="documents" className="mt-0">
+          <div className="rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="font-semibold text-foreground">Document approvals</p>
+                <p className="mt-1 text-sm text-muted-foreground" role="status">
+                  {pendingDocsLoading
+                    ? "Checking the queue…"
+                    : pendingDocsError
+                      ? "Could not load the approval queue. Open the review page to try again."
+                      : `${pendingDocs?.length ?? 0} document(s) waiting for approval.`}
+                </p>
               </div>
-              <div>
-                <Label className="text-slate-700">Category</Label>
-                <Select
-                  value={editCategoryId || undefined}
-                  onValueChange={setEditCategoryId}
-                >
-                  <SelectTrigger className="bg-white border-slate-300 text-slate-900 mt-1">
-                    <SelectValue placeholder="Select category" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-white border-slate-200 text-slate-900">
-                    {(newsCategories ?? []).map((c: NewsCategory) => (
-                      <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <Button asChild className="press min-h-11">
+                <Link to="/admin/documents">Review and approve</Link>
+              </Button>
             </div>
-            <DialogFooter>
-              <Button variant="outline" className="border-slate-300" onClick={() => setEditItem(null)}>
-                Cancel
-              </Button>
-              <Button onClick={saveEdit} disabled={updateMutation.isPending}>
-                {updateMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <AdminFormSheet
+        open={editItem != null}
+        onOpenChange={(o) => !o && setEditItem(null)}
+        title="Edit article"
+        description="Change the title, summary or category. Use Create news for a new article."
+        onSubmit={saveEdit}
+        saving={updateMutation.isPending}
+        dirty={dirty}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="edit-title">Title</Label>
+          <Input id="edit-title" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} aria-invalid={!!formError && !editTitle.trim()} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="edit-summary">Summary (optional)</Label>
+          <Input id="edit-summary" value={editSummary} onChange={(e) => setEditSummary(e.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="edit-cat">Category</Label>
+          <Select value={editCategoryId || undefined} onValueChange={setEditCategoryId}>
+            <SelectTrigger id="edit-cat"><SelectValue placeholder="Select category" /></SelectTrigger>
+            <SelectContent>
+              {(newsCategories ?? []).map((c: NewsCategory) => (
+                <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
+      </AdminFormSheet>
+      {confirmDialog}
     </AdminLayout>
   );
 }

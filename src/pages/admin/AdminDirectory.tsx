@@ -1,284 +1,187 @@
 import { useState } from "react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { adminDirectoryApi, type AdminDirectoryEntrySummary, type AdminDirectoryEntryDetail } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { adminDirectoryApi, type AdminDirectoryEntrySummary } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { MapPin, Mail, Phone, Users } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { ChevronRight, Loader2, Mail, MapPin, Phone, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { friendlyErrorText } from "@/lib/errors";
+import { ResponsiveSheet } from "@/components/emergency/ResponsiveSheet";
+import { AdminPageHeader, AdminFilterBar, AdminListSkeleton, StatusChip } from "@/components/admin/kit";
 
 function initialsOf(name?: string | null): string {
   const v = (name ?? "").trim();
-  if (!v) return "U";
-  return v
-    .split(" ")
-    .filter(Boolean)
-    .map((n) => n[0]!)
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
+  if (!v) return "M";
+  return v.split(" ").filter(Boolean).map((n) => n[0]!).join("").toUpperCase().slice(0, 2);
 }
 
 export default function AdminDirectory() {
   const qc = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<AdminDirectoryEntrySummary | null>(null);
-  const [detail, setDetail] = useState<AdminDirectoryEntryDetail | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
 
-  const { data: entries, isLoading } = useQuery({
+  const { data: entries, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ["admin", "directory", { q }],
     queryFn: () => adminDirectoryApi.list(q),
   });
 
-  const detailMutation = useMutation({
-    mutationFn: (userId: string) => adminDirectoryApi.get(userId),
-    onSuccess: (d) => {
-      setDetail(d);
-    },
-    onError: (e: Error) => toast.error(e.message),
+  const detailQuery = useQuery({
+    queryKey: ["admin", "directory", "detail", selected?.userId],
+    queryFn: () => adminDirectoryApi.get(selected!.userId),
+    enabled: !!selected,
   });
+  const detail = detailQuery.data;
 
   const updateMutation = useMutation({
     mutationFn: (p: { userId: string; visible: boolean; showInDirectory?: boolean }) =>
       adminDirectoryApi.update(p.userId, { visible: p.visible, showInDirectory: p.showInDirectory }),
     onSuccess: async (d) => {
       toast.success("Directory entry updated");
-      setDetail(d);
+      qc.setQueryData(["admin", "directory", "detail", d.userId], d);
       await qc.invalidateQueries({ queryKey: ["admin", "directory"] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (userId: string) => adminDirectoryApi.delete(userId),
     onSuccess: async () => {
       toast.success("Removed from directory");
-      setDialogOpen(false);
       setSelected(null);
-      setDetail(null);
       await qc.invalidateQueries({ queryKey: ["admin", "directory"] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e) => toast.error(friendlyErrorText(e)),
   });
 
-  const openDetail = (row: AdminDirectoryEntrySummary) => {
-    setSelected(row);
-    setDialogOpen(true);
-    setDetail(null);
-    detailMutation.mutate(row.userId);
+  const onRemove = async () => {
+    if (!selected) return;
+    const ok = await confirm({
+      title: "Remove from directory?",
+      description: `${selected.fullName || "This member"} will no longer appear in the member directory.`,
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate(selected.userId);
   };
+
+  const showIn = detail?.showInDirectory ?? selected?.showInDirectory ?? false;
+  const visibleCard = detail?.visible ?? selected?.visible ?? false;
 
   return (
     <AdminLayout>
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Directory</h1>
-            <p className="text-slate-600">
-              Manage which members appear in the directory and what details are visible.
-            </p>
-          </div>
-        </div>
+      <AdminPageHeader title="Directory" description="Manage which members appear in the directory and what details are visible." />
+      <AdminFilterBar search={q} onSearchChange={setQ} searchPlaceholder="Search by name, city or email" />
 
-        <Card className="bg-white border-slate-200 shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-slate-900 flex items-center gap-2">
-              <Users className="h-5 w-5 text-slate-500" />
-              Members
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid md:grid-cols-3 gap-4">
-              <div className="space-y-2">
-                <Label className="text-slate-700">Search</Label>
-                <Input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="Filter by name, city or email..."
-                  className="bg-white border-slate-300 text-slate-900"
-                />
+      {isLoading ? (
+        <AdminListSkeleton />
+      ) : isError ? (
+        <ErrorState error={error} onRetry={() => refetch()} retrying={isRefetching} />
+      ) : !entries || entries.length === 0 ? (
+        <EmptyState
+          icon={<Users className="h-8 w-8 text-primary" />}
+          title={q ? "No members match your search" : "No members in the directory"}
+          description={q ? "Try a different name, city or email." : "Members appear here once they join the directory."}
+          action={q ? { label: "Clear search", onClick: () => setQ("") } : undefined}
+        />
+      ) : (
+        <ul className="space-y-3">
+          {entries.map((row, i) => (
+            <li key={row.userId} className="rise-in" style={{ "--i": Math.min(i, 8) } as React.CSSProperties}>
+              <button
+                type="button"
+                onClick={() => setSelected(row)}
+                className="press-sm flex min-h-[72px] w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Avatar className="h-12 w-12 shrink-0">
+                  <AvatarFallback className="bg-primary/10 font-semibold text-primary">{initialsOf(row.fullName)}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-foreground">{row.fullName || "Member"}</p>
+                  {row.city && <p className="truncate text-sm text-muted-foreground">{row.city}</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <StatusChip label={row.showInDirectory ? "Listed" : "Not listed"} tone={row.showInDirectory ? "success" : "neutral"} />
+                    <StatusChip label={row.visible ? "Details visible" : "Details hidden"} tone={row.visible ? "info" : "warning"} />
+                  </div>
+                </div>
+                <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <ResponsiveSheet
+        open={!!selected}
+        onOpenChange={(o) => { if (!o) setSelected(null); }}
+        title="Directory entry"
+        description="Control how this member appears to others."
+      >
+        {selected && (
+          <div className="space-y-5">
+            <div className="flex items-center gap-3">
+              <Avatar className="h-14 w-14">
+                <AvatarFallback className="bg-primary/10 font-semibold text-primary">{initialsOf(detail?.fullName ?? selected.fullName)}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <p className="truncate text-lg font-semibold">{detail?.fullName ?? selected.fullName ?? "Member"}</p>
+                {(detail?.profession || detail?.city || selected.city) && (
+                  <p className="truncate text-sm text-muted-foreground">{detail?.profession || detail?.city || selected.city}</p>
+                )}
               </div>
             </div>
 
-            {isLoading ? (
-              <p className="text-slate-500 text-sm">Loading…</p>
-            ) : !entries || entries.length === 0 ? (
-              <p className="text-slate-500 text-sm">No members in directory.</p>
+            {detailQuery.isLoading ? (
+              <div className="space-y-3" aria-busy="true"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-5 w-2/3" /><Skeleton className="h-5 w-1/2" /></div>
+            ) : detailQuery.isError ? (
+              <ErrorState compact error={detailQuery.error} onRetry={() => detailQuery.refetch()} retrying={detailQuery.isRefetching} />
             ) : (
-              <div className="space-y-2">
-                {entries.map((row) => (
-                  <button
-                    key={row.userId}
-                    type="button"
-                    onClick={() => openDetail(row)}
-                    className="w-full text-left rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-4 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar className="h-9 w-9 border border-slate-200 bg-slate-100">
-                        <AvatarImage src={undefined} />
-                        <AvatarFallback className="bg-slate-200 text-slate-700">
-                          {initialsOf(row.fullName)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">
-                          {row.fullName || "Member"}
-                        </p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {row.city || "—"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-slate-500">
-                        {row.visible ? "Visible" : "Hidden"} •{" "}
-                        {row.showInDirectory ? "Listed" : "Not listed"}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+              <dl className="space-y-3 text-sm">
+                <div className="flex items-center gap-3"><MapPin className="h-4 w-4 text-muted-foreground" aria-hidden /><dt className="sr-only">City</dt><dd>{detail?.city ?? selected.city ?? "Not set"}</dd></div>
+                <div className="flex items-center gap-3"><Phone className="h-4 w-4 text-muted-foreground" aria-hidden /><dt className="sr-only">Phone</dt><dd>{detail?.phone ?? "Hidden or not set"}</dd></div>
+                <div className="flex items-center gap-3"><Mail className="h-4 w-4 text-muted-foreground" aria-hidden /><dt className="sr-only">Email</dt><dd className="break-all">{detail?.email ?? "Hidden or not set"}</dd></div>
+              </dl>
             )}
-          </CardContent>
-        </Card>
 
-        <Dialog
-          open={dialogOpen}
-          onOpenChange={(open) => {
-            setDialogOpen(open);
-            if (!open) {
-              setSelected(null);
-              setDetail(null);
-            }
-          }}
-        >
-          <DialogContent className="bg-white border-slate-200 text-slate-900 max-w-xl">
-            <DialogHeader>
-              <DialogTitle>Directory entry</DialogTitle>
-            </DialogHeader>
-            {selected && (
-              <div className="space-y-4">
-                <div className="flex items-start gap-3">
-                  <Avatar className="h-12 w-12 border border-slate-200 bg-slate-100">
-                    <AvatarImage src={undefined} />
-                    <AvatarFallback className="bg-slate-200 text-slate-700">
-                      {initialsOf(detail?.fullName ?? selected.fullName)}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-base font-semibold truncate">
-                      {detail?.fullName ?? selected.fullName ?? "Member"}
-                    </p>
-                    <p className="text-sm text-slate-500 truncate">
-                      {detail?.profession || detail?.city || selected.city || "—"}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      userId: {selected.userId}
-                    </p>
-                  </div>
-                </div>
+            <div className="space-y-4 rounded-2xl border border-border bg-muted/40 p-4">
+              <label className="flex min-h-11 items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium">Show in directory</span>
+                  <span className="block text-xs text-muted-foreground">When off, this member is removed from the directory for everyone.</span>
+                </span>
+                <Switch
+                  checked={showIn}
+                  disabled={!detail || updateMutation.isPending}
+                  onCheckedChange={(checked) => detail && updateMutation.mutate({ userId: detail.userId, visible: detail.visible, showInDirectory: checked })}
+                />
+              </label>
+              <label className="flex min-h-11 items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium">Visible details</span>
+                  <span className="block text-xs text-muted-foreground">Controls whether the directory card is visible; profile privacy still applies.</span>
+                </span>
+                <Switch
+                  checked={visibleCard}
+                  disabled={!detail || updateMutation.isPending}
+                  onCheckedChange={(checked) => detail && updateMutation.mutate({ userId: detail.userId, visible: checked, showInDirectory: detail.showInDirectory })}
+                />
+              </label>
+            </div>
 
-                <div className="grid md:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <Label className="text-slate-700 flex items-center gap-1 text-xs uppercase tracking-wide">
-                      <MapPin className="h-3 w-3" />
-                      City
-                    </Label>
-                    <p className="text-sm text-slate-900">
-                      {detail?.city ?? selected.city ?? "—"}
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-slate-700 flex items-center gap-1 text-xs uppercase tracking-wide">
-                      <Phone className="h-3 w-3" />
-                      Phone
-                    </Label>
-                    <p className="text-sm text-slate-900">
-                      {detail?.phone ?? "Hidden / not set"}
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-slate-700 flex items-center gap-1 text-xs uppercase tracking-wide">
-                      <Mail className="h-3 w-3" />
-                      Email
-                    </Label>
-                    <p className="text-sm text-slate-900">
-                      {detail?.email ?? "Hidden / not set"}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-slate-900">Show in directory</p>
-                      <p className="text-xs text-slate-500">
-                        When off, this member is removed from the directory for everyone.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={detail?.showInDirectory ?? selected.showInDirectory}
-                      onCheckedChange={(checked) => {
-                        if (!detail) return;
-                        updateMutation.mutate({
-                          userId: detail.userId,
-                          visible: detail.visible,
-                          showInDirectory: checked,
-                        });
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-slate-900">Visible details</p>
-                      <p className="text-xs text-slate-500">
-                        Controls whether directory card is visible; profile privacy still applies.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={detail?.visible ?? selected.visible}
-                      onCheckedChange={(checked) => {
-                        if (!detail) return;
-                        updateMutation.mutate({
-                          userId: detail.userId,
-                          visible: checked,
-                          showInDirectory: detail.showInDirectory,
-                        });
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <Button
-                    variant="outline"
-                    className="flex-1 border-slate-300 text-slate-700"
-                    disabled={deleteMutation.isPending}
-                    onClick={() => {
-                      if (!selected) return;
-                      deleteMutation.mutate(selected.userId);
-                    }}
-                  >
-                    Remove from directory
-                  </Button>
-                </div>
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
-      </div>
+            <Button variant="outline" className="press min-h-12 w-full border-destructive/40 text-destructive sm:min-h-10" disabled={deleteMutation.isPending} onClick={onRemove}>
+              {deleteMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="mr-2 h-4 w-4" aria-hidden />}
+              Remove from directory
+            </Button>
+          </div>
+        )}
+      </ResponsiveSheet>
+      {confirmDialog}
     </AdminLayout>
   );
 }
-

@@ -1,73 +1,29 @@
+import { ShieldCheck } from "lucide-react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Shield } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+import { AdminPageHeader } from "@/components/admin/kit/AdminPageHeader";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
 
 /**
- * Shown only when `VITE_ADMIN_KYC_ENABLED=true`.
- * Wire to backend when a KYC service exists (e.g. list pending, approve/reject).
+ * Shown only when `VITE_ADMIN_KYC_ENABLED=true`. There is no KYC service on the backend yet,
+ * so the queue is empty by design and nothing is invented here.
  */
 export default function AdminKYC() {
-  const pending: never[] = [];
-
   return (
     <AdminLayout>
-      <div className="space-y-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-              <Shield className="h-7 w-7 text-primary" />
-              KYC verification
-            </h1>
-            <p className="text-slate-400">
-              Review member verification requests. Backend APIs are not deployed yet; this screen is ready to plug in.
-            </p>
-          </div>
-          <Badge variant="secondary" className="w-fit bg-slate-700 text-slate-200">
-            Pending: {pending.length}
-          </Badge>
+      <AdminPageHeader title="KYC verification" description="Review identity verification requests from members." />
+      <div className="rounded-2xl border border-border bg-card shadow-sm">
+        <EmptyState
+          icon={<ShieldCheck className="h-8 w-8 text-primary" />}
+          title="No verification requests"
+          description="When members submit identity documents for verification, they will be listed here for you to approve or reject."
+        />
+        <div className="flex justify-center pb-8">
+          <Button asChild variant="outline" className="press min-h-11">
+            <Link to="/admin/users">Go to user management</Link>
+          </Button>
         </div>
-
-        <Card className="border-slate-700 bg-slate-800/50">
-          <CardHeader>
-            <CardTitle className="text-white">Queue</CardTitle>
-            <CardDescription className="text-slate-400">
-              Planned integration: <code className="text-slate-300">GET /admin/kyc/pending</code> (or your KYC service
-              URL proxied through the API gateway). Until then, the queue stays empty—no mock rows.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="rounded-lg border border-slate-700 overflow-hidden">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-slate-700 hover:bg-transparent">
-                    <TableHead className="text-slate-300">User</TableHead>
-                    <TableHead className="text-slate-300">Submitted</TableHead>
-                    <TableHead className="text-slate-300">Status</TableHead>
-                    <TableHead className="text-slate-300 text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pending.length === 0 ? (
-                    <TableRow className="border-slate-700 hover:bg-slate-800/40">
-                      <TableCell colSpan={4} className="text-center text-slate-400 py-12">
-                        No pending KYC submissions. When the backend is connected, rows will appear here.
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
-            </div>
-          </CardContent>
-        </Card>
       </div>
     </AdminLayout>
   );

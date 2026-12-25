@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { CheckCircle, Eye, EyeOff, Lock, Shield, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { CheckCircle2, Eye, EyeOff, Loader2, Lock, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 import { adminInvitationApi, recordAdminSessionExpiry } from "@/lib/api";
+import { friendlyError, friendlyErrorText } from "@/lib/errors";
+import { BrandLogo } from "@/components/BrandLogo";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusChip } from "@/components/admin/kit";
+import { cn } from "@/lib/utils";
 
 type Step = "loading" | "set-password" | "verify-otp" | "success" | "error";
 
@@ -35,6 +42,7 @@ export default function AdminInviteAccept() {
 
   const [step, setStep] = useState<Step>("loading");
   const [errorMsg, setErrorMsg] = useState("");
+  const [canRetry, setCanRetry] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [serviceKeys, setServiceKeys] = useState<string[]>([]);
   const [expiresAt, setExpiresAt] = useState("");
@@ -43,19 +51,23 @@ export default function AdminInviteAccept() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [verifying, setVerifying] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  // Load invitation details on mount
-  useEffect(() => {
+  const loadInvite = useCallback(() => {
     if (!token) {
-      setErrorMsg("Invalid invitation link.");
+      setErrorMsg("This invitation link is incomplete.");
+      setCanRetry(false);
       setStep("error");
       return;
     }
+    setStep("loading");
     adminInvitationApi.getDetails(token)
       .then((data) => {
         setInviteEmail(data.email);
@@ -63,11 +75,18 @@ export default function AdminInviteAccept() {
         setExpiresAt(data.expiresAt);
         setStep("set-password");
       })
-      .catch((err: Error) => {
-        setErrorMsg(err.message || "This invitation is invalid or has expired.");
+      .catch((err: unknown) => {
+        const kind = friendlyError(err).kind;
+        const transient = kind === "offline" || kind === "timeout" || kind === "server";
+        setCanRetry(transient);
+        setErrorMsg(
+          transient ? friendlyErrorText(err) : (err instanceof Error && err.message) || "This invitation is invalid or has expired.",
+        );
         setStep("error");
       });
   }, [token]);
+
+  useEffect(() => { loadInvite(); }, [loadInvite]);
 
   // Resend OTP countdown
   useEffect(() => {
@@ -81,11 +100,14 @@ export default function AdminInviteAccept() {
     return () => clearInterval(id);
   }, [resendCooldown]);
 
+  const passwordError = submitted && password.length < 8 ? "Use at least 8 characters" : undefined;
+  const mismatch = confirmPassword.length > 0 && confirmPassword !== password;
+  const confirmError = mismatch ? "Passwords do not match" : submitted && !confirmPassword ? "Re-enter your password" : undefined;
+
   const handleSetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < 8) { toast.error("Password must be at least 8 characters"); return; }
-    if (password !== confirmPassword) { toast.error("Passwords do not match"); return; }
-    if (!token) return;
+    setSubmitted(true);
+    if (password.length < 8 || password !== confirmPassword || !token) return;
 
     setSettingPassword(true);
     try {
@@ -94,7 +116,7 @@ export default function AdminInviteAccept() {
       setResendCooldown(60);
       setTimeout(() => otpRefs.current[0]?.focus(), 80);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to set password");
+      toast.error(friendlyErrorText(err));
     } finally {
       setSettingPassword(false);
     }
@@ -102,6 +124,7 @@ export default function AdminInviteAccept() {
 
   const handleOtpChange = (index: number, value: string) => {
     if (!/^\d*$/.test(value)) return;
+    setOtpError(null);
     const next = [...otp];
     next[index] = value.slice(-1);
     setOtp(next);
@@ -120,16 +143,16 @@ export default function AdminInviteAccept() {
     const next = [...otp];
     for (let i = 0; i < 6; i++) next[i] = text[i] ?? "";
     setOtp(next);
-    const lastFilled = Math.min(text.length, 5);
-    otpRefs.current[lastFilled]?.focus();
+    otpRefs.current[Math.min(text.length, 5)]?.focus();
   };
 
   const handleVerifyOtp = async () => {
     const code = otp.join("");
-    if (code.length < 6) { toast.error("Enter all 6 digits"); return; }
+    if (code.length < 6) { setOtpError("Enter all 6 digits"); return; }
     if (!token) return;
 
     setVerifying(true);
+    setOtpError(null);
     try {
       const res = await adminInvitationApi.verify(token, code);
       localStorage.setItem("adminAccessToken", res.accessToken);
@@ -139,7 +162,9 @@ export default function AdminInviteAccept() {
       setStep("success");
       setTimeout(() => navigate("/admin/dashboard", { replace: true }), 2200);
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Invalid OTP");
+      const msg = friendlyErrorText(err);
+      setOtpError(msg);
+      toast.error(msg);
       setOtp(["", "", "", "", "", ""]);
       setTimeout(() => otpRefs.current[0]?.focus(), 80);
     } finally {
@@ -148,13 +173,16 @@ export default function AdminInviteAccept() {
   };
 
   const handleResendOtp = async () => {
-    if (!token || resendCooldown > 0) return;
+    if (!token || resendCooldown > 0 || resending) return;
+    setResending(true);
     try {
       await adminInvitationApi.setPassword(token, password);
       setResendCooldown(60);
-      toast.success("OTP resent to " + inviteEmail);
-    } catch {
-      toast.error("Failed to resend OTP");
+      toast.success(`A new code was sent to ${inviteEmail}`);
+    } catch (err) {
+      toast.error(friendlyErrorText(err));
+    } finally {
+      setResending(false);
     }
   };
 
@@ -162,264 +190,196 @@ export default function AdminInviteAccept() {
     ? new Date(expiresAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
     : "";
 
+  const card = "rounded-2xl border border-border/70 bg-card p-5 shadow-card sm:p-6";
+  const heading = (title: string, sub: React.ReactNode) => (
+    <div className="text-center">
+      <BrandLogo className="mx-auto h-14 w-14" rounded="xl" />
+      <h1 className="mt-4 text-2xl font-bold tracking-tight">{title}</h1>
+      <p className="mt-1.5 text-sm text-muted-foreground">{sub}</p>
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-[#080c14] flex items-center justify-center p-4 overflow-hidden relative">
-
-      {/* Ambient glows */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-40 -left-40 w-[500px] h-[500px] rounded-full bg-blue-600/6 blur-[130px]" />
-        <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full bg-indigo-600/6 blur-[130px]" />
-      </div>
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.022]"
-        style={{
-          backgroundImage:
-            "linear-gradient(#94a3b8 1px,transparent 1px),linear-gradient(90deg,#94a3b8 1px,transparent 1px)",
-          backgroundSize: "48px 48px",
-        }}
-      />
-
-      <div className="relative z-10 w-full max-w-[460px]">
-
-        {/* Logo */}
-        <div className="flex justify-center mb-7">
-          <div className="relative">
-            <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center shadow-2xl shadow-blue-900/50">
-              <span className="text-white font-bold text-xl leading-none select-none">स</span>
-            </div>
-            <div className="absolute -inset-2 rounded-3xl bg-blue-500/12 blur-lg -z-10" />
-          </div>
-        </div>
-
-        {/* ── Loading ── */}
+    <main className="flex min-h-dvh items-center justify-center bg-background px-4 pb-safe-bottom pt-safe-top">
+      <div className="w-full max-w-md py-8">
         {step === "loading" && (
-          <div className="text-center space-y-3">
-            <div className="mx-auto h-8 w-8 rounded-full border-2 border-white/20 border-t-blue-400 animate-spin" />
-            <p className="text-slate-400 text-sm">Checking invitation…</p>
+          <div role="status" aria-label="Checking invitation" className={card}>
+            <Skeleton className="mx-auto h-14 w-14 rounded-2xl" />
+            <Skeleton className="mx-auto mt-5 h-7 w-48" />
+            <Skeleton className="mx-auto mt-3 h-4 w-64" />
+            <Skeleton className="mt-6 h-24 w-full rounded-xl" />
+            <Skeleton className="mt-5 h-12 w-full rounded-xl" />
+            <Skeleton className="mt-5 h-12 w-full rounded-xl" />
+            <p className="mt-4 text-center text-sm text-muted-foreground">Checking invitation…</p>
           </div>
         )}
 
-        {/* ── Error ── */}
         {step === "error" && (
-          <div className="bg-white/[0.04] border border-red-500/20 rounded-2xl p-8 text-center backdrop-blur-xl">
-            <div className="mx-auto h-14 w-14 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
-              <Shield className="h-7 w-7 text-red-400" />
+          <div role="alert" className={cn(card, "text-center")}>
+            <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <ShieldAlert className="h-8 w-8" aria-hidden />
+            </span>
+            <h1 className="mt-4 text-xl font-semibold">{canRetry ? "Could not check the invitation" : "Invitation not valid"}</h1>
+            <p className="mx-auto mt-2 max-w-xs text-sm text-muted-foreground">{errorMsg}</p>
+            {!canRetry && (
+              <p className="mx-auto mt-2 max-w-xs text-sm text-muted-foreground">
+                Ask the parent admin to send you a new invitation.
+              </p>
+            )}
+            <div className="mt-6 flex flex-col gap-3">
+              {canRetry && (
+                <Button type="button" className="press h-12" onClick={loadInvite}>
+                  <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Try again
+                </Button>
+              )}
+              <Button asChild variant="outline" className="press h-12">
+                <Link to="/admin/login">Go to admin sign in</Link>
+              </Button>
             </div>
-            <h2 className="text-lg font-semibold text-white mb-2">Invitation Invalid</h2>
-            <p className="text-sm text-slate-400 mb-6">{errorMsg}</p>
-            <button
-              onClick={() => navigate("/admin/login")}
-              className="text-sm text-blue-400 hover:text-blue-300 underline underline-offset-2 transition-colors"
-            >
-              Go to admin login
-            </button>
           </div>
         )}
 
-        {/* ── Step 1: Set Password ── */}
         {step === "set-password" && (
-          <>
-            <div className="text-center mb-6">
-              <h1 className="text-[1.5rem] font-bold text-white tracking-tight">Accept Invitation</h1>
-              <p className="mt-1 text-sm text-slate-500">Set up your admin account for <span className="text-slate-300">{inviteEmail}</span></p>
-            </div>
+          <div className="space-y-4">
+            {heading("Accept invitation", <>Set up your admin account for <span className="break-all font-medium text-foreground">{inviteEmail}</span></>)}
 
-            {/* Services badge list */}
-            <div className="bg-white/[0.03] border border-white/[0.07] rounded-xl px-4 py-3 mb-6">
-              <p className="text-[10px] font-bold text-slate-600 uppercase tracking-widest mb-2.5">Your Assigned Services</p>
-              <div className="flex flex-wrap gap-2">
-                {serviceKeys.map((k) => (
-                  <span
-                    key={k}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs font-medium"
-                  >
-                    {SERVICE_LABELS[k] ?? k}
-                  </span>
-                ))}
-              </div>
-              {expiresLabel && (
-                <p className="mt-2.5 text-[10px] text-slate-700">Expires: {expiresLabel}</p>
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <p className="text-sm font-semibold">Your assigned services</p>
+              {serviceKeys.length > 0 ? (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {serviceKeys.map((k) => (
+                    <StatusChip key={k} label={SERVICE_LABELS[k] ?? k} tone="primary" />
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-sm text-muted-foreground">No services are assigned to this invitation yet.</p>
               )}
+              {expiresLabel && <p className="mt-3 text-sm text-muted-foreground">Invitation expires: {expiresLabel}</p>}
             </div>
 
-            <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-7 backdrop-blur-xl">
+            <div className={card}>
               <form onSubmit={handleSetPassword} className="space-y-5" noValidate>
-
-                <div className="space-y-1.5">
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                    Create Password
-                  </label>
+                <div className="space-y-2">
+                  <Label htmlFor="invite-password">Create password</Label>
                   <div className="relative">
-                    <input
+                    <Input
+                      id="invite-password"
                       type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
                       required
                       minLength={8}
-                      placeholder="Minimum 8 characters"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      autoFocus
-                      className={cn(
-                        "w-full h-11 rounded-xl px-4 pr-11 text-sm text-white bg-white/[0.06] border border-white/[0.10]",
-                        "placeholder:text-slate-700 outline-none caret-blue-400",
-                        "focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/15 transition-all duration-150"
-                      )}
+                      aria-invalid={!!passwordError}
+                      aria-describedby="invite-password-help"
+                      className="pr-12"
                     />
                     <button
                       type="button"
-                      tabIndex={-1}
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600 hover:text-slate-300 transition-colors"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      className="press absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showPassword ? <EyeOff className="h-5 w-5" aria-hidden /> : <Eye className="h-5 w-5" aria-hidden />}
                     </button>
                   </div>
+                  {passwordError
+                    ? <p id="invite-password-help" role="alert" className="text-sm text-destructive">{passwordError}</p>
+                    : <p id="invite-password-help" className="text-sm text-muted-foreground">Use at least 8 characters.</p>}
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                    Confirm Password
-                  </label>
-                  <input
+                <div className="space-y-2">
+                  <Label htmlFor="invite-confirm">Confirm password</Label>
+                  <Input
+                    id="invite-confirm"
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     required
-                    minLength={8}
-                    placeholder="Re-enter your password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className={cn(
-                      "w-full h-11 rounded-xl px-4 text-sm text-white bg-white/[0.06] border border-white/[0.10]",
-                      "placeholder:text-slate-700 outline-none caret-blue-400",
-                      "focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/15 transition-all duration-150",
-                      confirmPassword && confirmPassword !== password && "border-red-500/50"
-                    )}
+                    aria-invalid={!!confirmError}
                   />
-                  {confirmPassword && confirmPassword !== password && (
-                    <p className="text-[11px] text-red-400 mt-1">Passwords do not match</p>
-                  )}
+                  {confirmError && <p role="alert" className="text-sm text-destructive">{confirmError}</p>}
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={settingPassword || !password || !confirmPassword}
-                  className={cn(
-                    "w-full h-11 rounded-xl text-sm font-semibold text-white mt-1",
-                    "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500",
-                    "active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed",
-                    "shadow-lg shadow-blue-900/30 transition-all duration-150",
-                    "flex items-center justify-center gap-2"
-                  )}
-                >
-                  {settingPassword ? (
-                    <>
-                      <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                      Sending OTP…
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="h-4 w-4" />
-                      Continue — Send OTP
-                    </>
-                  )}
-                </button>
+                <Button type="submit" size="lg" className="press h-12 w-full gap-2 text-base" disabled={settingPassword}>
+                  {settingPassword ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Lock className="h-5 w-5" aria-hidden />}
+                  {settingPassword ? "Sending code…" : "Continue and send code"}
+                </Button>
               </form>
             </div>
-          </>
+          </div>
         )}
 
-        {/* ── Step 2: Verify OTP ── */}
         {step === "verify-otp" && (
-          <>
-            <div className="text-center mb-6">
-              <h1 className="text-[1.5rem] font-bold text-white tracking-tight">Verify Your Email</h1>
-              <p className="mt-1 text-sm text-slate-500">
-                A 6-digit code was sent to <span className="text-slate-300">{inviteEmail}</span>
-              </p>
-            </div>
-
-            <div className="bg-white/[0.04] border border-white/[0.08] rounded-2xl p-7 backdrop-blur-xl space-y-6">
-
-              {/* OTP boxes */}
-              <div className="flex gap-2.5 justify-center" onPaste={handleOtpPaste}>
-                {otp.map((digit, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => { otpRefs.current[i] = el; }}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={1}
-                    value={digit}
-                    onChange={(e) => handleOtpChange(i, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(i, e)}
-                    className={cn(
-                      "w-11 h-14 text-center text-xl font-bold rounded-xl text-white",
-                      "bg-white/[0.07] border border-white/[0.12] outline-none",
-                      "focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20",
-                      "caret-transparent transition-all duration-150",
-                      digit ? "border-blue-500/40 bg-blue-500/10" : ""
-                    )}
-                  />
-                ))}
+          <div className="space-y-4">
+            {heading("Verify your email", <>A 6-digit code was sent to <span className="break-all font-medium text-foreground">{inviteEmail}</span></>)}
+            <div className={cn(card, "space-y-5")}>
+              <div>
+                <Label id="otp-label" className="mb-2 block text-center">Verification code</Label>
+                <div role="group" aria-labelledby="otp-label" className="flex justify-center gap-2" onPaste={handleOtpPaste}>
+                  {otp.map((digit, i) => (
+                    <input
+                      key={i}
+                      ref={(el) => { otpRefs.current[i] = el; }}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete={i === 0 ? "one-time-code" : "off"}
+                      maxLength={1}
+                      value={digit}
+                      aria-label={`Digit ${i + 1}`}
+                      aria-invalid={!!otpError}
+                      onChange={(e) => handleOtpChange(i, e.target.value)}
+                      onKeyDown={(e) => handleOtpKeyDown(i, e)}
+                      className={cn(
+                        "h-14 w-11 rounded-xl border-[1.5px] border-input bg-card text-center text-xl font-bold text-foreground outline-none transition-colors sm:w-12",
+                        "focus:border-primary focus:ring-2 focus:ring-ring/30",
+                        digit && "border-primary/50 bg-primary/5",
+                        otpError && "border-destructive",
+                      )}
+                    />
+                  ))}
+                </div>
+                {otpError && <p role="alert" className="mt-2 text-center text-sm text-destructive">{otpError}</p>}
               </div>
 
-              <button
-                onClick={handleVerifyOtp}
-                disabled={verifying || otp.join("").length < 6}
-                className={cn(
-                  "w-full h-11 rounded-xl text-sm font-semibold text-white",
-                  "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500",
-                  "active:scale-[0.98] disabled:opacity-35 disabled:cursor-not-allowed",
-                  "shadow-lg shadow-blue-900/30 transition-all duration-150",
-                  "flex items-center justify-center gap-2"
-                )}
-              >
-                {verifying ? (
-                  <>
-                    <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                    Verifying…
-                  </>
-                ) : (
-                  <>
-                    <Shield className="h-4 w-4" />
-                    Verify &amp; Activate Account
-                  </>
-                )}
-              </button>
+              <Button type="button" size="lg" className="press h-12 w-full gap-2 text-base" onClick={handleVerifyOtp} disabled={verifying || otp.join("").length < 6}>
+                {verifying ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <ShieldCheck className="h-5 w-5" aria-hidden />}
+                {verifying ? "Verifying…" : "Verify and activate account"}
+              </Button>
 
               <div className="text-center">
-                <button
-                  onClick={handleResendOtp}
-                  disabled={resendCooldown > 0}
-                  className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend OTP"}
-                </button>
+                <Button type="button" variant="ghost" className="press min-h-11" onClick={handleResendOtp} disabled={resendCooldown > 0 || resending}>
+                  <RefreshCw className={cn("mr-2 h-4 w-4", resending && "animate-spin")} aria-hidden />
+                  {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : "Resend code"}
+                </Button>
               </div>
             </div>
-          </>
+          </div>
         )}
 
-        {/* ── Step 3: Success ── */}
         {step === "success" && (
-          <div className="bg-white/[0.04] border border-green-500/20 rounded-2xl p-10 text-center backdrop-blur-xl space-y-4">
-            <div className="mx-auto h-16 w-16 rounded-full bg-green-500/10 border border-green-500/25 flex items-center justify-center">
-              <CheckCircle className="h-8 w-8 text-green-400" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-white">Account activated!</h2>
-              <p className="mt-1.5 text-sm text-slate-400">Opening your admin dashboard…</p>
-            </div>
-            <div className="pt-2 flex flex-wrap justify-center gap-2">
-              {serviceKeys.map((k) => (
-                <span key={k} className="text-xs px-2.5 py-1 rounded-lg bg-green-500/10 border border-green-500/20 text-green-300 font-medium">
-                  {SERVICE_LABELS[k] ?? k}
-                </span>
-              ))}
-            </div>
-            <div className="mx-auto h-6 w-6 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+          <div role="status" className={cn(card, "text-center")}>
+            <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success/15 text-success">
+              <CheckCircle2 className="h-8 w-8" aria-hidden />
+            </span>
+            <h1 className="mt-4 text-xl font-bold">Account activated</h1>
+            <p className="mt-1.5 text-sm text-muted-foreground">Opening your admin dashboard…</p>
+            {serviceKeys.length > 0 && (
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {serviceKeys.map((k) => (
+                  <StatusChip key={k} label={SERVICE_LABELS[k] ?? k} tone="success" />
+                ))}
+              </div>
+            )}
+            <Loader2 className="mx-auto mt-5 h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
+            <Button asChild variant="outline" className="press mt-4 h-12 w-full">
+              <Link to="/admin/dashboard">Open dashboard now</Link>
+            </Button>
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 }
