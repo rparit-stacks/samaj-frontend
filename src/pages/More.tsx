@@ -1,153 +1,209 @@
-import { AppLayout } from "@/components/layout/AppLayout";
-import { Link } from "react-router-dom";
-import { 
-  AlertTriangle, MessageSquare, MessageCircle, Image, FileText, 
-  Lightbulb, Heart, GraduationCap, Info, User, Settings, ChevronRight, ClipboardList,
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import type { LucideIcon } from "lucide-react";
+import {
+  AlertTriangle, MessageSquare, MessageCircle, Image, FileText, Lightbulb, Heart,
+  GraduationCap, Info, User, Settings, ChevronRight, ClipboardList, LogOut, Loader2,
 } from "lucide-react";
+import { AppLayout } from "@/components/layout/AppLayout";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/hooks/use-toast";
+import { userApi, type UserProfile } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
-const menuItems = [
-  { 
-    to: "/emergency", 
-    icon: AlertTriangle, 
-    label: "Emergency", 
-    description: "Urgent help requests",
-    color: "bg-emergency/10 text-emergency",
+interface Row {
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  description?: string;
+  tone: string;
+}
+
+const T = {
+  primary: "bg-primary/10 text-primary",
+  secondary: "bg-secondary/20 text-secondary-foreground",
+  accent: "bg-accent/15 text-accent",
+  success: "bg-success/15 text-success",
+  emergency: "bg-emergency/10 text-emergency",
+  muted: "bg-muted text-muted-foreground",
+};
+
+const GROUPS: { title: string; rows: Row[] }[] = [
+  {
+    title: "Help and safety",
+    rows: [{ to: "/emergency", icon: AlertTriangle, label: "Emergency", description: "Urgent help requests", tone: T.emergency }],
   },
-  { 
-    to: "/chat", 
-    icon: MessageCircle, 
-    label: "Chat", 
-    description: "Message community members",
-    color: "bg-teal-500/10 text-teal-600"
+  {
+    title: "Community",
+    rows: [
+      { to: "/chat", icon: MessageCircle, label: "Chat", description: "Message community members", tone: T.primary },
+      { to: "/feeds", icon: MessageSquare, label: "Community Wall", description: "Posts and discussions", tone: T.primary },
+      { to: "/gallery", icon: Image, label: "Photo Gallery", description: "Event photos and albums", tone: T.secondary },
+      { to: "/documents", icon: FileText, label: "Documents", description: "Forms and notices", tone: T.secondary },
+      { to: "/suggestions", icon: Lightbulb, label: "Suggestions", description: "Share your ideas", tone: T.secondary },
+    ],
   },
-  { 
-    to: "/feeds", 
-    icon: MessageSquare, 
-    label: "Community Wall", 
-    description: "Posts and discussions",
-    color: "bg-blue-500/10 text-blue-600"
+  {
+    title: "Opportunities",
+    rows: [
+      { to: "/matrimony", icon: Heart, label: "Matrimony", description: "Find suitable matches", tone: T.accent },
+      { to: "/exams", icon: GraduationCap, label: "Exams & Results", description: "Competitive exams info", tone: T.accent },
+      { to: "/jobs", icon: ClipboardList, label: "Jobs", description: "Open roles and opportunities", tone: T.accent },
+    ],
   },
-  { 
-    to: "/gallery", 
-    icon: Image, 
-    label: "Photo Gallery", 
-    description: "Event photos and albums",
-    color: "bg-purple-500/10 text-purple-600"
-  },
-  { 
-    to: "/documents", 
-    icon: FileText, 
-    label: "Documents", 
-    description: "Forms and notices",
-    color: "bg-green-500/10 text-green-600"
-  },
-  { 
-    to: "/suggestions", 
-    icon: Lightbulb, 
-    label: "Suggestions", 
-    description: "Share your ideas",
-    color: "bg-yellow-500/10 text-yellow-600"
-  },
-  { 
-    to: "/matrimony", 
-    icon: Heart, 
-    label: "Matrimony", 
-    description: "Find suitable matches",
-    color: "bg-pink-500/10 text-pink-600"
-  },
-  { 
-    to: "/exams", 
-    icon: GraduationCap, 
-    label: "Exams & Results", 
-    description: "Competitive exams info",
-    color: "bg-indigo-500/10 text-indigo-600"
-  },
-  { 
-    to: "/jobs", 
-    icon: ClipboardList, 
-    label: "Jobs", 
-    description: "Open roles and opportunities",
-    color: "bg-violet-500/10 text-violet-600"
+  {
+    title: "Account and info",
+    rows: [
+      { to: "/profile", icon: User, label: "My Profile", tone: T.muted },
+      { to: "/settings", icon: Settings, label: "Settings", description: "Notifications, privacy, account", tone: T.muted },
+      { to: "/about", icon: Info, label: "About Samaj", tone: T.muted },
+    ],
   },
 ];
 
-const settingsItems = [
-  { to: "/about", icon: Info, label: "About Samaj" },
-  { to: "/profile", icon: User, label: "My Profile" },
-  { to: "/settings", icon: Settings, label: "Settings" },
-];
+function MoreRow({ row, first }: { row: Row; first: boolean }) {
+  return (
+    <Link
+      to={row.to}
+      className={cn(
+        "press tap-target flex items-center gap-3 px-4 py-3 min-h-[60px] active:bg-muted/60",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        !first && "border-t border-border/60"
+      )}
+    >
+      <span className={cn("h-10 w-10 shrink-0 rounded-xl flex items-center justify-center", row.tone)}>
+        <row.icon className="h-5 w-5" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium leading-tight truncate">{row.label}</span>
+        {row.description && (
+          <span className="block text-sm text-muted-foreground leading-tight mt-0.5 truncate">{row.description}</span>
+        )}
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </Link>
+  );
+}
 
 export default function More() {
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const { user, isAuthenticated, logout } = useAuth();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const { data: profile, isLoading: profileLoading } = useQuery<UserProfile>({
+    queryKey: ["userProfile"],
+    queryFn: userApi.getProfile,
+    enabled: isAuthenticated,
+  });
+
+  const name = profile?.fullName || (user?.metadata?.name as string) || user?.email?.split("@")[0] || "";
+  const email = profile?.email || user?.email || "";
+  const initials = name.split(" ").filter(Boolean).map((n) => n[0]).join("").toUpperCase().slice(0, 2);
+  const avatarUrl = profile?.avatarUrl ?? null;
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+      setConfirmOpen(false);
+      navigate("/login");
+    } catch (err) {
+      toast({ title: "Could not sign out", description: friendlyErrorText(err), variant: "destructive" });
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <AppLayout title="More">
-      <div className="px-4 pt-4 pb-6 md:p-6 space-y-5 max-w-5xl mx-auto">
-        {/* Hero */}
-        <div className="rounded-3xl bg-gradient-primary text-primary-foreground p-5 shadow-glow ring-1 ring-primary-foreground/15 relative overflow-hidden">
-          <div className="absolute -top-16 -right-10 w-48 h-48 bg-white/10 rounded-full blur-2xl" />
-          <div className="absolute -bottom-20 -left-12 w-56 h-56 bg-black/10 rounded-full blur-2xl" />
-          <div className="relative">
-            <h1 className="text-xl md:text-2xl font-bold">More</h1>
-            <p className="text-sm text-primary-foreground/85 mt-1">
-              Explore all Samaj services in one place
-            </p>
-          </div>
-        </div>
-
-        {/* Mobile-first list; grid on larger screens */}
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {menuItems.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="group rounded-3xl border border-border/70 bg-gradient-card shadow-card hover:shadow-card-hover transition-all p-4"
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={cn(
-                    "h-11 w-11 rounded-2xl flex items-center justify-center ring-1 ring-border/60",
-                    item.color
-                  )}
-                >
-                  <item.icon className="h-5 w-5" />
+      <div className="px-4 pt-4 pb-6 md:p-6 space-y-6 max-w-2xl mx-auto">
+        {isAuthenticated && (
+          <Link
+            to="/profile"
+            className="press-sm tap-target flex items-center gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Open my profile"
+          >
+            {profileLoading && !name ? (
+              <>
+                <Skeleton className="h-14 w-14 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-3 w-48 max-w-full" />
                 </div>
+              </>
+            ) : (
+              <>
+                <Avatar className="h-14 w-14 border border-border">
+                  {avatarUrl && <AvatarImage src={avatarUrl} alt={name} />}
+                  <AvatarFallback className="bg-gradient-primary text-primary-foreground font-semibold">
+                    {initials || <User className="h-6 w-6" aria-hidden="true" />}
+                  </AvatarFallback>
+                </Avatar>
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold leading-tight truncate">{item.label}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 truncate">{item.description}</p>
+                  {name && <p className="font-semibold text-base truncate">{name}</p>}
+                  {email && <p className="text-sm text-muted-foreground truncate">{email}</p>}
+                  <p className="text-sm text-primary font-medium mt-0.5">View profile</p>
                 </div>
-                <ChevronRight className="h-5 w-5 text-muted-foreground group-hover:text-foreground transition-colors" />
-              </div>
-            </Link>
-          ))}
-        </div>
+                <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </>
+            )}
+          </Link>
+        )}
 
-        {/* Settings & info */}
-        <div className="space-y-3">
-          <h2 className="text-sm font-semibold text-muted-foreground px-1">Settings & Info</h2>
-          <div className="rounded-3xl border border-border/70 bg-card shadow-card overflow-hidden">
-            {settingsItems.map((item, idx) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={cn(
-                  "flex items-center gap-4 px-4 py-3.5 hover:bg-muted/50 transition-colors",
-                  idx !== 0 && "border-t border-border/60"
-                )}
-              >
-                <div className="w-10 h-10 rounded-2xl bg-muted/50 flex items-center justify-center ring-1 ring-border/50">
-                  <item.icon className="h-5 w-5 text-muted-foreground" />
-                </div>
-                <span className="font-medium">{item.label}</span>
-                <ChevronRight className="h-5 w-5 text-muted-foreground ml-auto" />
-              </Link>
-            ))}
+        {GROUPS.map((g) => (
+          <section key={g.title} aria-labelledby={`more-${g.title}`} className="space-y-2">
+            <h2 id={`more-${g.title}`} className="text-sm font-semibold text-muted-foreground px-1">
+              {g.title}
+            </h2>
+            <div className="rounded-2xl border border-border/70 bg-card shadow-card overflow-hidden">
+              {g.rows.map((r, i) => (
+                <MoreRow key={r.to} row={r} first={i === 0} />
+              ))}
+            </div>
+          </section>
+        ))}
+
+        {isAuthenticated && (
+          <div className="pt-2">
+            <Button
+              variant="outline"
+              size="lg"
+              className="press w-full h-12 text-destructive border-destructive/30 hover:bg-destructive/5"
+              onClick={() => setConfirmOpen(true)}
+            >
+              <LogOut className="h-5 w-5 mr-2" aria-hidden="true" />
+              Sign out
+            </Button>
           </div>
-        </div>
-
-        <div className="text-center text-xs text-muted-foreground pt-2">
-          <p>Samaj v1.0.0</p>
-        </div>
+        )}
       </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={(o) => !signingOut && setConfirmOpen(o)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign out of Samaj?</AlertDialogTitle>
+            <AlertDialogDescription>You will need to sign in again to use your account on this device.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={signingOut}>Cancel</AlertDialogCancel>
+            <Button variant="destructive" onClick={handleSignOut} disabled={signingOut}>
+              {signingOut && <Loader2 className="h-4 w-4 mr-2 animate-spin" aria-hidden="true" />}
+              Sign out
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppLayout>
   );
 }

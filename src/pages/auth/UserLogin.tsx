@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Eye, EyeOff, Mail, ShieldCheck, Lock } from "lucide-react";
+import { Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Form, FormControl, FormField, FormItem, FormMessage } from "@/components/ui/form";
-import {
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-} from "@/components/ui/input-otp";
+import { Form, FormControl, FormField, FormItem } from "@/components/ui/form";
+import { Button } from "@/components/ui/button";
+import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { authApi, googleApi } from "@/lib/api";
 import { startGoogleSignIn, isNativeAppShell } from "@/lib/googleBridge";
@@ -20,6 +16,11 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { AuthField } from "@/components/auth/AuthField";
 import { GoogleIcon } from "@/components/auth/GoogleIcon";
 import { BrandLogo } from "@/components/BrandLogo";
+import { FlowButton } from "@/components/auth/flow-Button";
+import { FlowFormAlert } from "@/components/auth/flow-FormAlert";
+import { FlowPasswordField } from "@/components/auth/flow-PasswordField";
+import { FlowOtpField } from "@/components/auth/flow-OtpField";
+import { flowErrorText } from "@/components/auth/flow-errors";
 
 const ONBOARDING_KEY = "samaj_onboarding_done";
 
@@ -50,10 +51,11 @@ export default function UserLogin() {
     }
   }, [isAuthenticated, authLoading, navigate]);
 
-  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [shake, setShake] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null);
   /** Google Sign-In only on web — hidden in native Android/iOS app. */
   const showGoogleLogin = useMemo(() => !isNativeAppShell(), []);
 
@@ -61,13 +63,15 @@ export default function UserLogin() {
   const [otpIdentifier, setOtpIdentifier] = useState("");
   const [otp, setOtp] = useState("");
   const [otpLoading, setOtpLoading] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const passwordRef = useRef<HTMLInputElement | null>(null);
+  const busyRef = useRef(false);
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: useMemo(() => ({ email: "", password: "" }), []),
-    mode: "onSubmit",
+    mode: "onTouched",
   });
 
   const triggerShake = () => {
@@ -85,10 +89,14 @@ export default function UserLogin() {
   };
 
   const handleLogin = async (values: LoginValues) => {
+    if (busyRef.current) return;
+    setFormError(null);
+    setGoogleNotice(null);
     if (otpPhase) {
       await handleVerifyOtp();
       return;
     }
+    busyRef.current = true;
     setIsLoading(true);
     try {
       const result = await login(values.email.trim(), values.password);
@@ -102,9 +110,14 @@ export default function UserLogin() {
         navigate("/");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Login failed. Please try again.");
+      setFormError(
+        flowErrorText(err, "Login failed. Please try again.", {
+          unauthorizedText: "Wrong email or password. Check them and try again.",
+        })
+      );
       triggerShake();
     } finally {
+      busyRef.current = false;
       setIsLoading(false);
     }
   };
@@ -112,25 +125,28 @@ export default function UserLogin() {
   const handleVerifyOtp = async () => {
     const code = otp.trim().replace(/\s/g, "");
     if (!/^\d{6}$/.test(code)) {
-      toast.error("Enter the 6-digit verification code");
+      setFormError("Enter the 6-digit verification code.");
       return;
     }
+    busyRef.current = true;
     setOtpLoading(true);
     try {
       await loginWithOtp(otpIdentifier, code);
       toast.success("Welcome back!");
       navigate("/");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid or expired code");
+      setFormError(flowErrorText(err, "Invalid or expired code. Check it or request a new one."));
       triggerShake();
     } finally {
+      busyRef.current = false;
       setOtpLoading(false);
     }
   };
 
-  const handleResendOtp = async () => {
-    if (!otpIdentifier) return;
-    setOtpLoading(true);
+  const handleResendOtp = async (): Promise<boolean> => {
+    if (!otpIdentifier) return false;
+    setResending(true);
+    setFormError(null);
     try {
       await authApi.sendOtp({
         identifier: otpIdentifier,
@@ -138,10 +154,12 @@ export default function UserLogin() {
         purpose: "LOGIN",
       });
       toast.success("Verification code resent");
+      return true;
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not resend code");
+      setFormError(flowErrorText(err, "Could not resend the code. Please try again."));
+      return false;
     } finally {
-      setOtpLoading(false);
+      setResending(false);
     }
   };
 
@@ -149,11 +167,22 @@ export default function UserLogin() {
     setOtpPhase(false);
     setOtp("");
     setOtpIdentifier("");
+    setFormError(null);
   };
 
   const handleGoogleLogin = () => {
     if (googleLoading) return;
     setGoogleLoading(true);
+    setFormError(null);
+    setGoogleNotice(null);
+    const failed = (message: string) => {
+      setGoogleLoading(false);
+      if (message === "Google Sign-In was cancelled") {
+        setGoogleNotice("Google sign-in was cancelled. You can try again or use your email.");
+      } else {
+        setFormError(message);
+      }
+    };
     startGoogleSignIn(
       async (idToken) => {
         try {
@@ -176,84 +205,72 @@ export default function UserLogin() {
                 picture: result.picture,
               },
             });
+          } else {
+            setFormError("Google Sign-In could not be completed. Please try again.");
           }
         } catch (err) {
-          toast.error(err instanceof Error ? err.message : "Google Sign-In failed");
+          setFormError(flowErrorText(err, "Google Sign-In failed. Please try again."));
         } finally {
           setGoogleLoading(false);
         }
       },
-      (error) => {
-        setGoogleLoading(false);
-        if (error !== "Google Sign-In was cancelled") {
-          toast.error(error);
-        }
-      }
-    );
+      (error) => failed(error)
+    ).catch((err: unknown) => failed(flowErrorText(err, "Google Sign-In failed. Please try again.")));
   };
 
   if (authLoading) {
     return (
-      <AuthShell footer={null}>
-        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 animate-fade-in">
-          <BrandLogo className="h-14 w-14 shadow-[var(--shadow-md)]" />
-          <div className="h-1.5 w-24 rounded-full skeleton-shimmer" />
+      <AuthShell footer={null} title="Samaj" subtitle="Getting things ready…">
+        <div className="space-y-4 pt-2" role="status" aria-label="Loading">
+          <div className="skeleton-shimmer h-12 w-full rounded-xl" />
+          <div className="skeleton-shimmer h-12 w-full rounded-xl" />
+          <div className="skeleton-shimmer h-[52px] w-full rounded-xl" />
         </div>
       </AuthShell>
     );
   }
 
+  const submitting = isLoading || otpLoading;
+
   return (
-    <AuthShell>
-      <div className="pt-6 animate-slide-up">
-        {/* Brand mark */}
-        <div className="flex justify-center">
-          <BrandLogo
-            className={cn(
-              "h-16 w-16 shadow-[var(--shadow-md)]",
-              shake && "animate-vibrate"
-            )}
-          />
-        </div>
-
-        <div className="text-center mt-5">
-          <p className="text-xs font-bold tracking-[0.22em] uppercase text-primary mb-2">Samaj</p>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
-            {otpPhase ? "Verify it's you" : "Welcome back"}
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {otpPhase
-              ? `Enter the 6-digit code sent to ${otpIdentifier}`
-              : "Sign in to your Samaj account"}
-          </p>
-        </div>
-
-        <Form {...form}>
-          <form
-            onSubmit={form.handleSubmit(handleLogin)}
-            className="mt-8 space-y-4"
-            noValidate
-          >
-            <div
-              className={cn(
-                "space-y-4 transition-all duration-300",
-                otpPhase && "opacity-50 pointer-events-none"
-              )}
-            >
+    <AuthShell
+      title={otpPhase ? "Verify it's you" : "Welcome back"}
+      subtitle={
+        otpPhase
+          ? `Enter the 6-digit code we sent to ${otpIdentifier}`
+          : "Sign in to your Suryavanshi Samaj account"
+      }
+      onBack={otpPhase ? handleUseDifferentAccount : undefined}
+      backLabel="Use a different account"
+      headerVisual={
+        <BrandLogo
+          className={cn(
+            "mx-auto mb-3 h-14 w-14 shadow-[var(--shadow-md)] ring-2 ring-primary-foreground/25 [@media(max-height:620px)]:hidden",
+            shake && "animate-vibrate"
+          )}
+        />
+      }
+    >
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(handleLogin)} className="space-y-5" noValidate>
+          {!otpPhase ? (
+            <div className="space-y-5 rise-in">
               <FormField
                 control={form.control}
                 name="email"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="space-y-0">
                     <FormControl>
                       <AuthField
                         {...field}
-                        label="Email Address"
+                        label="Email"
                         type="email"
                         inputMode="email"
-                        autoComplete="email"
-                        placeholder="you@example.com"
-                        disabled={otpPhase}
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder="e.g. name@example.com"
                         leadingIcon={<Mail />}
                         error={form.formState.errors.email?.message}
                         enterKeyHint="next"
@@ -265,7 +282,6 @@ export default function UserLogin() {
                         }}
                       />
                     </FormControl>
-                    <FormMessage className="sr-only" />
                   </FormItem>
                 )}
               />
@@ -274,174 +290,103 @@ export default function UserLogin() {
                 control={form.control}
                 name="password"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="space-y-0">
                     <FormControl>
-                      <AuthField
+                      <FlowPasswordField
                         {...field}
                         ref={(el) => {
                           passwordRef.current = el;
                           field.ref(el);
                         }}
                         label="Password"
-                        type={showPassword ? "text" : "password"}
                         autoComplete="current-password"
-                        placeholder="••••••••"
-                        disabled={otpPhase}
-                        leadingIcon={<Lock />}
+                        placeholder="Your password"
                         error={form.formState.errors.password?.message}
-                        enterKeyHint="done"
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") form.handleSubmit(handleLogin)();
-                        }}
-                        trailingIcon={
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((v) => !v)}
-                            disabled={otpPhase}
-                            className="text-muted-foreground hover:text-foreground disabled:opacity-40 tap-target inline-flex items-center justify-center rounded-xl transition-colors"
-                            aria-label={showPassword ? "Hide password" : "Show password"}
-                          >
-                            {showPassword ? (
-                              <EyeOff className="h-[18px] w-[18px]" />
-                            ) : (
-                              <Eye className="h-[18px] w-[18px]" />
-                            )}
-                          </button>
-                        }
+                        enterKeyHint="go"
                       />
                     </FormControl>
-                    <FormMessage className="sr-only" />
                   </FormItem>
                 )}
               />
-            </div>
 
-            {!otpPhase && (
-              <div className="flex justify-end -mt-1">
+              <div className="-mt-3 flex justify-end">
                 <Link
                   to="/forgot-password"
-                  className="text-sm font-semibold text-primary hover:underline tap-target inline-flex items-center"
+                  className="press tap-target inline-flex items-center rounded-lg px-1 text-sm font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
-                  Forgot Password?
+                  Forgot password?
                 </Link>
               </div>
-            )}
-
-            {otpPhase && (
-              <div
-                className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-4 auth-slide-forward"
-                aria-live="polite"
-              >
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                  <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-foreground/90">
-                    Two-Step Verification
-                  </span>
-                </div>
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  Enter the 6-digit code sent to {otpIdentifier}.
-                </p>
-
-                <div className="mt-4 flex flex-col items-center gap-3">
-                  <InputOTP
-                    maxLength={6}
-                    value={otp}
-                    onChange={(v) => setOtp(v)}
-                    autoFocus
-                    containerClassName="gap-2"
-                  >
-                    <InputOTPGroup className="gap-2">
-                      {[0, 1, 2, 3, 4, 5].map((i) => (
-                        <InputOTPSlot
-                          key={i}
-                          index={i}
-                          className={cn(
-                            "h-12 w-10 sm:w-11 rounded-xl border-0 bg-muted/80 text-base font-semibold",
-                            "first:rounded-xl last:rounded-xl"
-                          )}
-                        />
-                      ))}
-                    </InputOTPGroup>
-                  </InputOTP>
-
-                  <button
-                    type="button"
-                    onClick={handleResendOtp}
-                    disabled={otpLoading}
-                    className="text-[11px] font-bold tracking-[0.1em] uppercase text-primary disabled:text-muted-foreground disabled:cursor-not-allowed hover:underline"
-                  >
-                    Resend code
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleUseDifferentAccount}
-                  className="mt-4 text-[11px] font-semibold tracking-[0.1em] uppercase text-muted-foreground hover:text-primary"
-                >
-                  ← Use a different account
-                </button>
-              </div>
-            )}
-
-            <Button
-              type="submit"
-              className="w-full h-14 text-base font-semibold rounded-2xl auth-cta mt-2"
-              disabled={isLoading || otpLoading}
-            >
-              {isLoading || otpLoading ? (
-                <span className="flex items-center gap-2">
-                  <div className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                  {otpPhase ? "Verifying…" : "Signing in…"}
-                </span>
-              ) : otpPhase ? (
-                "Verify & Continue"
-              ) : (
-                "Sign In"
-              )}
-            </Button>
-          </form>
-        </Form>
-
-        {!otpPhase && showGoogleLogin && (
-          <>
-            <div className="relative my-6" aria-hidden="true">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-border/60" />
-              </div>
-              <div className="relative flex justify-center">
-                <span className="bg-background px-3 text-[11px] font-semibold tracking-[0.14em] uppercase text-muted-foreground">
-                  Or continue with
-                </span>
-              </div>
             </div>
+          ) : (
+            <div className="rise-in">
+              <FlowOtpField
+                value={otp}
+                onChange={(v) => {
+                  setOtp(v);
+                  if (formError) setFormError(null);
+                }}
+                disabled={otpLoading}
+                invalid={Boolean(formError)}
+                onResend={handleResendOtp}
+                resending={resending}
+              />
+            </div>
+          )}
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleGoogleLogin}
-              disabled={googleLoading || isLoading}
-              className="w-full h-14 rounded-2xl text-base font-semibold gap-2.5 auth-cta"
-            >
-              {googleLoading ? (
-                <div className="h-4 w-4 border-2 border-muted-foreground/30 border-t-muted-foreground rounded-full animate-spin" />
-              ) : (
-                <GoogleIcon className="h-5 w-5 shrink-0" />
-              )}
-              {googleLoading ? "Connecting…" : "Continue with Google"}
-            </Button>
-          </>
-        )}
+          <FlowFormAlert message={formError} />
+          <FlowFormAlert message={googleNotice} tone="info" />
 
-        {!otpPhase && (
-          <p className="text-center text-sm text-muted-foreground mt-8 animate-fade-in">
-            New to Samaj?{" "}
-            <Link to="/signup" className="text-primary font-semibold hover:underline">
-              Create an account
-            </Link>
-          </p>
-        )}
-      </div>
+          <FlowButton
+            type="submit"
+            loading={submitting}
+            loadingLabel={otpPhase ? "Verifying…" : "Signing in…"}
+          >
+            {otpPhase ? "Verify and continue" : "Sign in"}
+          </FlowButton>
+        </form>
+      </Form>
+
+      {!otpPhase && showGoogleLogin && (
+        <div className="mt-6 space-y-6">
+          <div className="relative" aria-hidden="true">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-border" />
+            </div>
+            <div className="relative flex justify-center">
+              <span className="bg-background px-3 text-sm text-muted-foreground">or</span>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleGoogleLogin}
+            disabled={googleLoading || isLoading}
+            aria-busy={googleLoading || undefined}
+            className="press h-[52px] w-full gap-3 rounded-xl bg-card text-base font-semibold text-foreground"
+          >
+            {googleLoading ? (
+              <Loader2 className="!size-5 animate-spin text-muted-foreground" aria-hidden="true" />
+            ) : (
+              <GoogleIcon className="h-5 w-5 shrink-0" />
+            )}
+            {googleLoading ? "Connecting to Google…" : "Continue with Google"}
+          </Button>
+        </div>
+      )}
+
+      {!otpPhase && (
+        <p className="mt-6 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-sm text-muted-foreground">
+          New to Samaj?
+          <Link
+            to="/signup"
+            className="press tap-target inline-flex items-center rounded-lg px-1 font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            Create an account
+          </Link>
+        </p>
+      )}
     </AuthShell>
   );
 }

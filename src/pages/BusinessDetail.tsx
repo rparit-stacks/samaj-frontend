@@ -4,34 +4,42 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { businessApi } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ShareDialog } from "@/components/dialogs/ShareDialog";
+import { ImageLightbox } from "@/components/ImageLightbox";
+import { useToast } from "@/hooks/use-toast";
+import { friendlyErrorText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
 import {
-  Briefcase, MapPin, Phone, Mail, Globe, Edit2, Trash2, Star,
-  ChevronLeft, ChevronRight, Eye, AlertCircle, ArrowLeft,
-  ExternalLink,
+  Phone, Mail, Globe, MapPin, Edit2, Trash2, Star, Eye, Share2, Loader2,
+  ImageIcon, MessageCircle, ChevronRight, ArrowLeft, AlertCircle, Briefcase,
 } from "lucide-react";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel,
-  AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { useToast } from "@/hooks/use-toast";
+  BusinessDetailSkeleton, CategoryChip, QuickActions, initialsOf, mapsHref,
+  telHref, usablePhone, waHref, websiteHref, STATUS_META,
+} from "@/components/business/business-parts";
 import { APP_PAGE_CONTAINER } from "@/lib/pageLayout";
-import { cn } from "@/lib/utils";
 
-function PhotoDots({ total, current }: { total: number; current: number }) {
-  if (total <= 1) return null;
+function ContactRow({
+  icon: Icon, label, value, href, external, tone,
+}: { icon: typeof Phone; label: string; value: string; href: string; external?: boolean; tone: string }) {
   return (
-    <div className="flex gap-1 justify-center">
-      {Array.from({ length: total }).map((_, i) => (
-        <div
-          key={i}
-          className={`rounded-full transition-all ${
-            i === current ? "w-4 h-1.5 bg-white" : "w-1.5 h-1.5 bg-white/50"
-          }`}
-        />
-      ))}
-    </div>
+    <a
+      href={href}
+      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      className="press-sm flex min-h-14 items-center gap-3 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-muted/60"
+    >
+      <span className={cn("flex h-11 w-11 shrink-0 items-center justify-center rounded-xl", tone)}>
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm text-muted-foreground">{label}</span>
+        <span className="block break-words text-base font-medium leading-snug">{value}</span>
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground/50" aria-hidden />
+    </a>
   );
 }
 
@@ -40,9 +48,11 @@ export default function BusinessDetail() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [photoIdx, setPhotoIdx] = useState(0);
+  const { confirm, confirmDialog } = useConfirm();
+  const [shareOpen, setShareOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<number | null>(null);
 
-  const { data: business, isLoading, error } = useQuery({
+  const { data: business, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ["business", id],
     queryFn: () => businessApi.get(id!),
     enabled: !!id,
@@ -55,323 +65,219 @@ export default function BusinessDetail() {
       toast({ title: "Business listing deleted" });
       navigate("/business/my");
     },
+    onError: (err) => toast({ title: "Could not delete the listing", description: friendlyErrorText(err), variant: "destructive" }),
   });
 
-  if (isLoading) {
-    return (
-      <AppLayout>
-        <div className={APP_PAGE_CONTAINER}>
-          <div className="space-y-4">
-            <Skeleton className="h-52 w-full rounded-2xl md:h-56" />
-            <div className="space-y-3">
-              <Skeleton className="h-6 w-56" />
-              <Skeleton className="h-4 w-24 rounded-full" />
-              <Skeleton className="h-16 w-full rounded-2xl" />
-              <Skeleton className="h-28 w-full rounded-2xl" />
-            </div>
-          </div>
-        </div>
-      </AppLayout>
-    );
-  }
+  const onDelete = async () => {
+    if (!business) return;
+    if (await confirm({
+      title: "Delete this listing?",
+      description: `This permanently removes "${business.name}" from the directory. This cannot be undone.`,
+      confirmLabel: "Delete listing",
+      destructive: true,
+    })) deleteMutation.mutate();
+  };
 
-  if (error || !business) {
-    return (
-      <AppLayout>
-        <div className={`${APP_PAGE_CONTAINER} flex flex-col items-center justify-center py-24 gap-4 text-center`}>
-          <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center">
-            <Briefcase className="h-8 w-8 text-muted-foreground/30" />
-          </div>
-          <div>
-            <p className="font-semibold">Business not found</p>
-            <p className="text-sm text-muted-foreground mt-1">This listing may have been removed</p>
-          </div>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/business"><ArrowLeft className="h-4 w-4 mr-1.5" /> Back to directory</Link>
-          </Button>
-        </div>
-      </AppLayout>
+  const shell = (children: React.ReactNode, headerActions?: React.ReactNode) => (
+    <AppLayout
+      title="Business"
+      backTo="/business"
+      headerActions={headerActions}
+      pullToRefresh={async () => { await refetch(); }}
+    >
+      <div className={cn(APP_PAGE_CONTAINER, "space-y-4")}>{children}</div>
+      {confirmDialog}
+    </AppLayout>
+  );
+
+  if (isLoading) return shell(<BusinessDetailSkeleton />);
+
+  if (isError || !business) {
+    return shell(
+      <>
+        {isError ? (
+          <ErrorState error={error} onRetry={() => void refetch()} retrying={isRefetching} />
+        ) : (
+          <EmptyState
+            icon={<Briefcase className="h-8 w-8 text-primary" />}
+            title="Business not found"
+            description="This listing may have been removed."
+          />
+        )}
+        <Button asChild variant="outline" className="press mx-auto flex min-h-11 w-fit gap-2">
+          <Link to="/business"><ArrowLeft className="h-4 w-4" /> Back to directory</Link>
+        </Button>
+      </>,
     );
   }
 
   const photos = business.photos ?? [];
-  const hasContact = business.phone || business.email || business.website;
+  const phone = usablePhone(business.phone);
+  const email = (business.email ?? "").trim() || null;
+  const web = websiteHref(business.website);
+  const place = [business.address, business.city].filter(Boolean).join(", ");
+  const hasContact = !!(phone || email || web || place);
+  const meta = STATUS_META[business.status];
+  const StatusIcon = meta?.icon ?? AlertCircle;
 
-  return (
-    <AppLayout>
-      <div className={cn(APP_PAGE_CONTAINER, hasContact && "pb-36 md:pb-32")}>
-      <div className="flex flex-col gap-1">
-
-        {/* Back nav */}
-        <div className="flex items-center justify-between py-2">
-          <Link
-            to="/business"
-            className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+  return shell(
+    <>
+      {/* Hero */}
+      {photos.length > 0 ? (
+        <div className="space-y-2">
+          <button
+            type="button"
+            aria-label={`View ${business.name} photos full screen`}
+            onClick={() => setLightbox(0)}
+            className="press-sm relative block aspect-[16/9] w-full overflow-hidden rounded-2xl border border-border/60 bg-muted shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ArrowLeft className="h-4 w-4" /> Directory
-          </Link>
-          {business.isOwner && (
-            <div className="flex items-center gap-2">
-              <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5 text-muted-foreground">
-                <Link to={`/business/${id}/edit`}><Edit2 className="h-3.5 w-3.5" /> Edit</Link>
-              </Button>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-8 text-red-500 hover:text-red-600 hover:bg-red-50">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Delete this listing?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This will permanently remove "{business.name}" from the directory.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      className="bg-red-600 hover:bg-red-700"
-                      onClick={() => deleteMutation.mutate()}
-                    >
-                      Delete
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
-          )}
-        </div>
-
-        {/* Hero photo */}
-        <div className="relative rounded-2xl border border-border/50 bg-muted overflow-hidden h-[220px] md:h-56 shadow-sm">
-          {photos.length > 0 ? (
-            <>
-              <img
-                src={photos[photoIdx]}
-                alt={business.name}
-                className="w-full h-full object-cover"
-              />
-              {photos.length > 1 && (
-                <>
-                  <button
-                    onClick={() => setPhotoIdx((i) => (i - 1 + photos.length) % photos.length)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 bg-black/50 backdrop-blur-sm text-white rounded-full p-1.5 transition-opacity"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => setPhotoIdx((i) => (i + 1) % photos.length)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 bg-black/50 backdrop-blur-sm text-white rounded-full p-1.5"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </>
-              )}
-              {/* Dots indicator */}
-              <div className="absolute bottom-3 left-0 right-0 flex justify-center">
-                <PhotoDots total={photos.length} current={photoIdx} />
-              </div>
-            </>
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Briefcase className="h-14 w-14 text-muted-foreground/20" />
-            </div>
-          )}
-
-          {/* Featured badge */}
-          {business.featured && (
-            <div className="absolute top-3 left-3">
-              <span className="bg-amber-500 text-white text-xs px-2.5 py-1 rounded-full flex items-center gap-1 font-medium shadow-sm">
-                <Star className="h-3 w-3" fill="currentColor" /> Featured
+            <img src={photos[0]} alt={business.name} className="h-full w-full object-cover" />
+            {photos.length > 1 && (
+              <span className="absolute bottom-3 right-3 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-sm">
+                <ImageIcon className="h-3.5 w-3.5" aria-hidden /> {photos.length} photos
               </span>
+            )}
+          </button>
+          {photos.length > 1 && (
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 scrollbar-hide md:mx-0 md:px-0" aria-label="Photo gallery">
+              {photos.slice(1).map((url, i) => (
+                <button
+                  key={url + i}
+                  type="button"
+                  aria-label={`Open photo ${i + 2}`}
+                  onClick={() => setLightbox(i + 1)}
+                  className="press relative aspect-square w-20 shrink-0 overflow-hidden rounded-xl border border-border/60 bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                </button>
+              ))}
             </div>
           )}
         </div>
-
-        <div className="flex flex-col gap-4 pt-4">
-          {/* Status banner (non-approved owners) */}
-          {business.status !== "APPROVED" && (
-            <div className={`flex items-start gap-3 p-3.5 rounded-2xl text-sm border ${
-              business.status === "PENDING"
-                ? "bg-amber-50 border-amber-200 text-amber-800"
-                : business.status === "REJECTED"
-                ? "bg-red-50 border-red-200 text-red-800"
-                : "bg-slate-100 border-slate-200 text-slate-700"
-            }`}>
-              <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold capitalize">
-                  {business.status === "PENDING" ? "Under review" :
-                   business.status === "REJECTED" ? "Not approved" : "Suspended"}
-                </p>
-                {business.status === "PENDING" && (
-                  <p className="text-xs mt-0.5">Your listing is being reviewed and will go live once approved.</p>
-                )}
-                {business.rejectionReason && (
-                  <p className="text-xs mt-0.5">{business.rejectionReason}</p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Name + meta */}
-          <div className="space-y-2">
-            <h1 className="text-xl font-bold leading-tight">{business.name}</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              {business.category && (
-                <span className="text-xs font-medium bg-primary/10 text-primary px-2.5 py-1 rounded-full">
-                  {business.category}
-                </span>
-              )}
-              {business.city && (
-                <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <MapPin className="h-3 w-3" /> {business.city}
-                </span>
-              )}
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Eye className="h-3 w-3" /> {business.viewCount} views
-              </span>
-            </div>
-          </div>
-
-          {/* Description */}
-          {business.description && (
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              {business.description}
-            </p>
-          )}
-
-          {/* Contact section */}
-          {hasContact && (
-            <div className="rounded-2xl border border-border/60 bg-card overflow-hidden divide-y divide-border/40">
-              {business.phone && (
-                <a
-                  href={`tel:${business.phone}`}
-                  className="flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-green-100 flex items-center justify-center flex-shrink-0">
-                    <Phone className="h-4 w-4 text-green-700" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-muted-foreground">Phone</p>
-                    <p className="text-sm font-medium text-green-700">{business.phone}</p>
-                  </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/40" />
-                </a>
-              )}
-              {business.email && (
-                <a
-                  href={`mailto:${business.email}`}
-                  className="flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
-                    <Mail className="h-4 w-4 text-blue-700" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-muted-foreground">Email</p>
-                    <p className="text-sm font-medium truncate text-blue-700">{business.email}</p>
-                  </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/40" />
-                </a>
-              )}
-              {business.website && (
-                <a
-                  href={business.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 px-4 py-3.5 hover:bg-muted/40 active:bg-muted/60 transition-colors"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-purple-100 flex items-center justify-center flex-shrink-0">
-                    <Globe className="h-4 w-4 text-purple-700" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-muted-foreground">Website</p>
-                    <p className="text-sm font-medium text-purple-700 truncate">
-                      {business.website.replace(/^https?:\/\//, "")}
-                    </p>
-                  </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-muted-foreground/40" />
-                </a>
-              )}
-            </div>
-          )}
-
-          {/* Address */}
-          {(business.address || business.city) && (
-            <div className="rounded-2xl border border-border/60 bg-card px-4 py-3.5">
-              <div className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded-lg bg-orange-100 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <MapPin className="h-4 w-4 text-orange-700" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Address</p>
-                  <p className="text-sm mt-0.5 leading-relaxed">
-                    {[business.address, business.city].filter(Boolean).join(", ")}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Owner card */}
-          <div className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-3.5">
-            <div className="h-10 w-10 rounded-full bg-primary/10 overflow-hidden flex-shrink-0">
-              {business.ownerAvatar ? (
-                <img src={business.ownerAvatar} alt="" className="h-full w-full object-cover" />
-              ) : (
-                <div className="h-full w-full flex items-center justify-center text-primary text-sm font-semibold">
-                  {(business.ownerName || "?").slice(0, 1).toUpperCase()}
-                </div>
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{business.ownerName}</p>
-              <p className="text-xs text-muted-foreground">Business owner</p>
-            </div>
-            {business.ownerProfileKey && (
-              <Button asChild variant="outline" size="sm" className="h-8 text-xs rounded-xl flex-shrink-0">
-                <Link to={`/profile/${business.ownerProfileKey}`}>Profile</Link>
-              </Button>
-            )}
-          </div>
+      ) : (
+        <div className="flex aspect-[16/9] w-full items-center justify-center rounded-2xl border border-border/60 bg-primary/10 text-5xl font-bold text-primary" aria-hidden>
+          {initialsOf(business.name)}
         </div>
-      </div>
-      </div>
+      )}
 
-      {/* Sticky action bar — shown only if contact info exists */}
-      {hasContact && (
-        <div className="fixed bottom-16 left-0 right-0 z-20 px-4 pb-2 pointer-events-none">
-          <div className="max-w-3xl mx-auto w-full flex gap-2 pointer-events-auto md:max-w-4xl">
-            {business.phone && (
-              <a
-                href={`tel:${business.phone}`}
-                className="flex-1 flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white rounded-2xl h-12 text-sm font-semibold shadow-lg transition-colors"
-              >
-                <Phone className="h-4 w-4" /> Call
-              </a>
-            )}
-            {business.website && (
-              <a
-                href={business.website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex-1 flex items-center justify-center gap-2 bg-card border border-border rounded-2xl h-12 text-sm font-semibold shadow-sm hover:bg-muted/50 transition-colors"
-              >
-                <Globe className="h-4 w-4" /> Website
-              </a>
-            )}
-            {!business.phone && business.email && (
-              <a
-                href={`mailto:${business.email}`}
-                className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl h-12 text-sm font-semibold shadow-lg transition-colors"
-              >
-                <Mail className="h-4 w-4" /> Email
-              </a>
-            )}
+      {/* Status banner (owners see non-approved states) */}
+      {business.status !== "APPROVED" && meta && (
+        <div role="status" className={cn("flex items-start gap-3 rounded-2xl border p-4", meta.tile)}>
+          <StatusIcon className={cn("mt-0.5 h-5 w-5 shrink-0", meta.icontone)} aria-hidden />
+          <div className="space-y-0.5 text-sm">
+            <p className="font-semibold">{meta.label}</p>
+            {business.status === "PENDING" && <p className="text-muted-foreground">This listing is being reviewed and goes live once approved.</p>}
+            {business.rejectionReason && <p className="text-muted-foreground">{business.rejectionReason}</p>}
           </div>
         </div>
       )}
-    </AppLayout>
+
+      {/* Title */}
+      <div className="space-y-2">
+        <h1 className="text-2xl font-bold leading-tight tracking-tight">{business.name}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          {business.category && <CategoryChip>{business.category}</CategoryChip>}
+          {business.featured && (
+            <span className="inline-flex min-h-6 items-center gap-1 rounded-full bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground">
+              <Star className="h-3 w-3" fill="currentColor" aria-hidden /> Featured
+            </span>
+          )}
+          {business.city && (
+            <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+              <MapPin className="h-3.5 w-3.5" aria-hidden /> {business.city}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+            <Eye className="h-3.5 w-3.5" aria-hidden /> {business.viewCount} {business.viewCount === 1 ? "view" : "views"}
+          </span>
+        </div>
+      </div>
+
+      <QuickActions phone={business.phone} website={business.website} large />
+
+      {business.description && (
+        <section className="rounded-2xl border border-border/60 bg-card p-4 shadow-card">
+          <h2 className="mb-2 text-lg font-semibold">About</h2>
+          <p className="whitespace-pre-line break-words text-base leading-7 text-foreground/85">{business.description}</p>
+        </section>
+      )}
+
+      {hasContact && (
+        <section className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-card">
+          <h2 className="px-4 pb-1 pt-4 text-lg font-semibold">Contact</h2>
+          <div className="divide-y divide-border/50">
+            {phone && <ContactRow icon={Phone} label="Phone" value={phone} href={telHref(phone)} tone="bg-primary/10 text-primary" />}
+            {phone && <ContactRow icon={MessageCircle} label="WhatsApp" value={`Message ${phone}`} href={waHref(phone)} external tone="bg-success/10 text-success" />}
+            {email && <ContactRow icon={Mail} label="Email" value={email} href={`mailto:${email}`} tone="bg-accent/10 text-accent" />}
+            {web && <ContactRow icon={Globe} label="Website" value={web.replace(/^https?:\/\//i, "")} href={web} external tone="bg-secondary/20 text-secondary-foreground" />}
+            {place && <ContactRow icon={MapPin} label="Address" value={place} href={mapsHref(place)} external tone="bg-muted text-foreground" />}
+          </div>
+        </section>
+      )}
+
+      {/* Owner */}
+      <section className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-4 shadow-card">
+        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-primary/10">
+          {business.ownerAvatar ? (
+            <img src={business.ownerAvatar} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-base font-semibold text-primary" aria-hidden>
+              {initialsOf(business.ownerName || "?")}
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-medium">{business.ownerName}</p>
+          <p className="text-sm text-muted-foreground">Business owner</p>
+        </div>
+        {business.ownerProfileKey && (
+          <Button asChild variant="outline" className="press min-h-11 shrink-0 rounded-xl">
+            <Link to={`/profile/${business.ownerProfileKey}`}>View profile</Link>
+          </Button>
+        )}
+      </section>
+
+      <Button type="button" variant="outline" className="press min-h-12 w-full gap-2 rounded-2xl" onClick={() => setShareOpen(true)}>
+        <Share2 className="h-[18px] w-[18px]" /> Share this business
+      </Button>
+
+      {/* Owner actions */}
+      {business.isOwner && (
+        <section className="space-y-3 rounded-2xl border border-border/60 bg-card p-4 shadow-card">
+          <h2 className="text-lg font-semibold">Manage listing</h2>
+          <div className="grid grid-cols-2 gap-2">
+            <Button asChild variant="outline" className="press min-h-12 gap-2 rounded-2xl">
+              <Link to={`/business/${id}/edit`}><Edit2 className="h-4 w-4" /> Edit</Link>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteMutation.isPending}
+              onClick={onDelete}
+              className="press min-h-12 gap-2 rounded-2xl border-destructive/40 text-destructive active:bg-destructive/10"
+            >
+              {deleteMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {deleteMutation.isPending ? "Deleting" : "Delete"}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      <ShareDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        title={business.name}
+        url={`${window.location.origin}/business/${business.id}`}
+      />
+      <ImageLightbox
+        images={photos.map((url, i) => ({ url, alt: `${business.name} photo ${i + 1}` }))}
+        startIndex={lightbox ?? 0}
+        open={lightbox !== null}
+        onClose={() => setLightbox(null)}
+      />
+    </>,
+    <Button variant="ghost" size="icon" className="press h-11 w-11" aria-label="Share business" onClick={() => setShareOpen(true)}>
+      <Share2 className="h-5 w-5" />
+    </Button>,
   );
 }

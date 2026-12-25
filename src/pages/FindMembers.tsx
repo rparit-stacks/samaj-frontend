@@ -1,11 +1,15 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Loader2, Search, UserRound } from "lucide-react";
+import { Loader2, Search, UserRound, ChevronRight, X } from "lucide-react";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Label } from "@/components/ui/label";
 import { userApi, type UserProfile } from "@/lib/api";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
@@ -25,11 +29,27 @@ function initials(name: string | null): string {
     .slice(0, 2);
 }
 
+function MemberRowSkeleton() {
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-sm">
+      <Skeleton className="h-14 w-14 shrink-0 rounded-full" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-4 w-2/5" />
+        <Skeleton className="h-3.5 w-1/4" />
+        <Skeleton className="h-3.5 w-1/2" />
+      </div>
+    </div>
+  );
+}
+
 export default function FindMembers() {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
-  const debouncedQ = useDebouncedValue(q.trim(), 350);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const trimmed = q.trim();
+  const debouncedQ = useDebouncedValue(trimmed, 350);
   const enabled = debouncedQ.length >= 2;
+  const waiting = trimmed.length >= 2 && trimmed !== debouncedQ;
 
   const infinite = useInfiniteQuery({
     queryKey: ["users", "search", debouncedQ],
@@ -45,89 +65,137 @@ export default function FindMembers() {
     () => infinite.data?.pages.flatMap((p) => p.content) ?? [],
     [infinite.data?.pages]
   );
+  const total = infinite.data?.pages[0]?.totalElements;
 
   const onPull = useCallback(async () => {
     await qc.invalidateQueries({ queryKey: ["users", "search"] });
   }, [qc]);
 
+  const clear = () => {
+    setQ("");
+    inputRef.current?.focus();
+  };
+
+  const showSkeleton = (enabled && infinite.isLoading) || waiting;
+
   return (
     <AppLayout title="Find people" pullToRefresh={onPull}>
-      <div className="p-4 md:p-6 max-w-lg mx-auto space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Search by name, profile id, email, phone, or full user UUID. Pull down to refresh results.
-        </p>
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Type at least 2 characters…"
-            className="pl-10 rounded-2xl bg-card border-border/70"
-            autoComplete="off"
-            inputMode="search"
-          />
-        </div>
-
-        {!enabled && (
-          <div className="rounded-2xl border border-dashed bg-muted/20 py-12 text-center text-sm text-muted-foreground">
-            <UserRound className="h-10 w-10 mx-auto mb-2 opacity-50" />
-            Enter a name, @handle, email, phone, or paste a user id.
-          </div>
-        )}
-
-        {enabled && infinite.isLoading && (
-          <div className="flex justify-center py-16">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          </div>
-        )}
-
-        {enabled && infinite.isError && (
-          <p className="text-sm text-destructive text-center py-8">
-            {infinite.error instanceof Error ? infinite.error.message : "Search failed"}
-          </p>
-        )}
-
-        {enabled && !infinite.isLoading && flat.length === 0 && !infinite.isError && (
-          <p className="text-sm text-muted-foreground text-center py-8">No members match your search.</p>
-        )}
-
+      <div className="mx-auto max-w-lg space-y-4 p-4 md:p-6">
         <div className="space-y-2">
-          {flat.map((p) => (
-            <Link
-              key={p.userId}
-              to={profileHref(p)}
-              className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-3 hover:bg-muted/40 transition-colors"
-            >
-              <Avatar className="h-12 w-12">
-                <AvatarImage src={p.avatarUrl ?? undefined} />
-                <AvatarFallback>{initials(p.fullName)}</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <p className="font-medium truncate">{p.fullName || "Member"}</p>
-                {p.profileKey && (
-                  <p className="text-xs text-muted-foreground truncate">@{p.profileKey}</p>
-                )}
-                {(p.city || p.profession) && (
-                  <p className="text-xs text-muted-foreground truncate">
-                    {[p.profession, p.city].filter(Boolean).join(" · ")}
-                  </p>
-                )}
-              </div>
-            </Link>
-          ))}
+          <Label htmlFor="find-members-q" className="text-base font-semibold">
+            Find a member
+          </Label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              id="find-members-q"
+              ref={inputRef}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="e.g. name, @handle, phone or email"
+              className="pl-11 pr-12"
+              autoComplete="off"
+              enterKeyHint="search"
+              inputMode="search"
+            />
+            {q.length > 0 && (
+              <button
+                type="button"
+                onClick={clear}
+                aria-label="Clear search"
+                className="press absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {trimmed.length === 1
+              ? "Type at least 2 characters to search."
+              : "Search by name, profile id, email, phone, or full user id. Pull down to refresh."}
+          </p>
         </div>
 
-        {enabled && infinite.hasNextPage && (
+        {!enabled && !waiting && (
+          <EmptyState
+            icon={<UserRound className="h-12 w-12 text-muted-foreground" />}
+            title="Search for a member"
+            description="Results appear here as you type."
+            className="rounded-2xl border border-dashed border-border bg-card/50"
+          />
+        )}
+
+        {showSkeleton && (
+          <div className="space-y-3" role="status" aria-label="Searching members">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <MemberRowSkeleton key={i} />
+            ))}
+          </div>
+        )}
+
+        {enabled && !waiting && infinite.isError && (
+          <ErrorState
+            error={infinite.error}
+            onRetry={() => void infinite.refetch()}
+            retrying={infinite.isRefetching}
+          />
+        )}
+
+        {enabled && !waiting && !infinite.isLoading && !infinite.isError && flat.length === 0 && (
+          <EmptyState
+            icon="users"
+            title="No members found"
+            description={`Nobody matches \u201c${debouncedQ}\u201d. Check the spelling or try another name, handle or phone.`}
+            action={{ label: "Clear search", onClick: clear }}
+          />
+        )}
+
+        {enabled && !waiting && flat.length > 0 && (
+          <>
+            <p className="px-1 text-sm text-muted-foreground" role="status">
+              {typeof total === "number" ? total : flat.length} member{(typeof total === "number" ? total : flat.length) === 1 ? "" : "s"} found
+            </p>
+            <div className="space-y-3">
+              {flat.map((p, i) => (
+                <Link
+                  key={p.userId}
+                  to={profileHref(p)}
+                  style={{ "--i": Math.min(i, 8) } as React.CSSProperties}
+                  className="press-sm rise-in flex min-h-[72px] items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Avatar className="h-14 w-14 shrink-0">
+                    <AvatarImage src={p.avatarUrl ?? undefined} alt={p.fullName || "Member"} />
+                    <AvatarFallback className="bg-primary/10 text-primary">{initials(p.fullName)}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold">{p.fullName || "Member"}</p>
+                    {p.profileKey && (
+                      <p className="truncate text-sm text-muted-foreground">@{p.profileKey}</p>
+                    )}
+                    {(p.city || p.profession) && (
+                      <p className="truncate text-sm text-muted-foreground">
+                        {[p.profession, p.city].filter(Boolean).join(" \u00b7 ")}
+                      </p>
+                    )}
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
+
+        {enabled && !waiting && infinite.hasNextPage && (
           <Button
             variant="outline"
-            className="w-full rounded-2xl"
+            className="w-full"
             disabled={infinite.isFetchingNextPage}
             onClick={() => void infinite.fetchNextPage()}
           >
             {infinite.isFetchingNextPage ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                Loading…
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Loading
               </>
             ) : (
               "Load more"

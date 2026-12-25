@@ -31,6 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Trophy, RefreshCw, Check, X, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const FILTER_ALL = "__all__";
 
@@ -42,6 +43,7 @@ function statusBadge(s: string) {
 }
 
 export default function AdminAchievements() {
+  const { confirm, confirmDialog } = useConfirm();
   const qc = useQueryClient();
   const [status, setStatus] = useState(FILTER_ALL);
   const [page, setPage] = useState(0);
@@ -181,6 +183,7 @@ export default function AdminAchievements() {
 
   return (
     <AdminLayout>
+      {confirmDialog}
       <div className="max-w-6xl mx-auto space-y-6 pb-10">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -354,7 +357,16 @@ export default function AdminAchievements() {
             <DialogFooter className="flex-wrap gap-2">
               <Button
                 variant="destructive"
-                onClick={() => detail && window.confirm("Delete this achievement?") && deleteMutation.mutate(detail.id)}
+                onClick={async () => {
+                  if (!detail) return;
+                  const ok = await confirm({
+                    title: "Delete this achievement?",
+                    description: "This cannot be undone.",
+                    confirmLabel: "Delete",
+                    destructive: true,
+                  });
+                  if (ok) deleteMutation.mutate(detail.id);
+                }}
                 disabled={deleteMutation.isPending || !detail}
               >
                 <Trash2 className="h-4 w-4 mr-1" />

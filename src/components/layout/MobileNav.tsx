@@ -62,8 +62,11 @@ export function MobileNav() {
   if (keyboardInset > 0) return null;
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 md:hidden">
-      <div className="glass border-t border-border/70 shadow-[0_-10px_30px_-18px_hsl(var(--foreground)/0.25)]">
+    <nav
+      className="fixed bottom-0 left-0 right-0 z-50 md:hidden"
+      aria-label="Primary"
+    >
+      <div className="bg-background/95 backdrop-blur-md border-t border-border/70 shadow-[0_-8px_24px_-16px_hsl(var(--foreground)/0.3)]">
         <div className="flex items-stretch justify-between pb-safe-bottom px-1">
           {navItems.map((item) => {
             const isActive = item.match(location.pathname);
@@ -73,50 +76,41 @@ export function MobileNav() {
                 key={item.to}
                 to={item.to}
                 className={cn(
-                  "relative flex flex-1 flex-col items-center justify-center py-2 min-w-0 max-w-[20%] tap-target transition-all duration-200",
+                  "press relative flex h-[60px] flex-1 min-w-0 max-w-[20%] flex-col items-center justify-center gap-0.5 rounded-xl select-none",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   isActive
                     ? item.isEmergency
-                      ? "text-red-600"
+                      ? "text-emergency"
                       : "text-primary"
                     : item.isEmergency
-                      ? "text-red-500/70 hover:text-red-600"
-                      : "text-muted-foreground hover:text-foreground"
+                      ? "text-emergency/75"
+                      : "text-muted-foreground"
                 )}
                 aria-current={isActive ? "page" : undefined}
               >
+                {/* Fixed-size icon pill so nothing moves when the active tab changes */}
                 <span
                   className={cn(
-                    "absolute top-0 left-1/2 -translate-x-1/2 h-1 w-8 rounded-b-full transition-all duration-200",
+                    "flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-200",
                     isActive
                       ? item.isEmergency
-                        ? "bg-red-600"
-                        : "bg-primary"
-                      : "bg-transparent"
-                  )}
-                  aria-hidden="true"
-                />
-
-                <div
-                  className={cn(
-                    "relative rounded-2xl transition-all duration-200 px-2 py-1.5",
-                    isActive
-                      ? item.isEmergency
-                        ? "bg-red-100/90 dark:bg-red-950/35 ring-1 ring-red-200/60 dark:ring-red-900/40"
-                        : "bg-primary/10 ring-1 ring-primary/15"
+                        ? "bg-emergency/15"
+                        : "bg-primary/10"
                       : "bg-transparent"
                   )}
                 >
                   <item.icon
-                    className={cn(
-                      "h-[20px] w-[20px] mx-auto transition-all duration-200",
-                      isActive ? "scale-110 -translate-y-[1px]" : "scale-100"
-                    )}
+                    className="h-[22px] w-[22px]"
+                    strokeWidth={isActive ? 2.5 : 2}
+                    fill={isActive ? "currentColor" : "none"}
+                    fillOpacity={isActive ? 0.18 : 0}
+                    aria-hidden
                   />
-                </div>
+                </span>
                 <span
                   className={cn(
-                    "text-[10px] leading-tight font-medium mt-0.5 text-center px-0.5 transition-all duration-200 line-clamp-2",
-                    isActive && "font-semibold"
+                    "w-full truncate text-center text-[11px] leading-none",
+                    isActive ? "font-semibold" : "font-medium"
                   )}
                 >
                   {item.label}

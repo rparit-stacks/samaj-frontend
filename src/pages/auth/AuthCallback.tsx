@@ -1,10 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
-import { AuthShell } from "@/components/auth/AuthShell";
 import { recordUserSessionExpiry } from "@/lib/api";
-import { Shield } from "lucide-react";
+import { FlowStatusScreen } from "@/components/auth/flow-StatusScreen";
+import { FlowButton } from "@/components/auth/flow-Button";
+
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
 
 /**
  * Landing page for native/deep-link Google Sign-In callbacks that deliver tokens
@@ -14,6 +22,7 @@ import { Shield } from "lucide-react";
 export default function AuthCallback() {
   const navigate = useNavigate();
   const { refreshUser } = useAuth();
+  const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
     const hash = window.location.hash;
@@ -25,8 +34,9 @@ export default function AuthCallback() {
         toast.success("Logged in successfully!");
         void refreshUser().finally(() => navigate("/", { replace: true }));
       } else if (error) {
-        toast.error(decodeURIComponent(error));
-        navigate("/login", { replace: true });
+        const message = safeDecode(error);
+        toast.error(message);
+        setFailure(message);
       } else {
         navigate("/login", { replace: true });
       }
@@ -36,7 +46,7 @@ export default function AuthCallback() {
     const params: Record<string, string> = {};
     pairs.forEach((p) => {
       const [k, v] = p.split("=");
-      if (k && v) params[k] = decodeURIComponent(v);
+      if (k && v) params[k] = safeDecode(v);
     });
     const { accessToken, refreshToken, expiresIn } = params;
     if (accessToken) {
@@ -50,19 +60,30 @@ export default function AuthCallback() {
       return;
     }
     toast.error("Login failed");
-    navigate("/login", { replace: true });
+    setFailure("We could not complete your Google sign-in.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigate]);
 
+  if (failure) {
+    return (
+      <FlowStatusScreen
+        state="error"
+        title="Sign-in did not finish"
+        message={failure}
+        actions={
+          <FlowButton type="button" onClick={() => navigate("/login", { replace: true })}>
+            Back to sign in
+          </FlowButton>
+        }
+      />
+    );
+  }
+
   return (
-    <AuthShell footer={null}>
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 animate-fade-in">
-        <div className="h-14 w-14 rounded-2xl bg-primary text-primary-foreground flex items-center justify-center shadow-[var(--shadow-md)]">
-          <Shield className="h-7 w-7" strokeWidth={2.2} />
-        </div>
-        <div className="h-1.5 w-24 rounded-full skeleton-shimmer" />
-        <p className="text-sm text-muted-foreground">Completing sign in…</p>
-      </div>
-    </AuthShell>
+    <FlowStatusScreen
+      state="progress"
+      title="Completing sign in"
+      message="Hold on while we finish signing you in."
+    />
   );
 }

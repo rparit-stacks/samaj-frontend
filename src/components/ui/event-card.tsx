@@ -1,7 +1,6 @@
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Calendar, MapPin, Clock, Users } from "lucide-react";
+import { Calendar, ChevronRight, MapPin, Clock, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { OptimizedImage } from "./optimized-image";
 
@@ -16,6 +15,15 @@ interface EventCardProps {
   rsvpStatus?: "going" | "interested" | "not_going" | null;
   image?: string | null;
   variant?: "default" | "compact" | "calendar";
+}
+
+/** "2027-03-14" -> "Sun, 14 Mar 2027". Anything that is not a plain ISO date is shown as given. */
+function formatCardDate(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!m) return value;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 }
 
 export function EventCard({
@@ -54,14 +62,14 @@ export function EventCard({
     return (
       <Link 
         to={`/events/${idStr}`}
-        className="flex items-center gap-3 p-3 rounded-xl bg-card hover:bg-muted/50 transition-colors"
+        className="press-sm flex items-center gap-3 p-3 rounded-2xl bg-card border border-border/60 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <div className="w-12 h-12 rounded-xl bg-primary/10 flex flex-col items-center justify-center flex-shrink-0">
-          <span className="text-xs font-medium text-primary uppercase">{month}</span>
+          <span className="text-[11px] font-semibold text-primary uppercase">{month}</span>
           <span className="text-lg font-bold text-primary leading-none">{day}</span>
         </div>
         <div className="flex-1 min-w-0">
-          <h3 className="font-medium text-sm truncate">{title}</h3>
+          <h3 className="font-semibold text-sm truncate">{title}</h3>
           <p className="text-xs text-muted-foreground truncate">{(time || "") && `${time} • `}{location}</p>
         </div>
         <Badge variant="outline" className={cn("text-xs flex-shrink-0", typeColors[type.toLowerCase()] || "")}>
@@ -75,7 +83,7 @@ export function EventCard({
     return (
       <Link 
         to={`/events/${idStr}`}
-        className="block p-2 rounded-lg bg-primary/10 hover:bg-primary/20 transition-colors text-left"
+        className="press block p-2 rounded-lg bg-primary/10 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <p className="text-xs font-medium text-primary truncate">{title}</p>
         <p className="text-xs text-muted-foreground truncate">{time ?? ""}</p>
@@ -86,14 +94,15 @@ export function EventCard({
   return (
     <Link 
       to={`/events/${idStr}`}
-      className="group block rounded-2xl overflow-hidden bg-card shadow-card hover:shadow-card-hover transition-all duration-300"
+      className="group press-sm block rounded-2xl overflow-hidden bg-card border border-border/60 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {image && (
-        <div className="aspect-[2/1] overflow-hidden">
-          <OptimizedImage 
-            src={image} 
+        <div className="aspect-[2/1] overflow-hidden bg-muted">
+          <OptimizedImage
+            src={image}
             alt={title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            containerClassName="h-full w-full"
+            className="h-full w-full object-cover"
             showSkeleton={true}
           />
         </div>
@@ -110,34 +119,34 @@ export function EventCard({
           )}
         </div>
         
-        <h3 className="font-semibold text-lg group-hover:text-primary transition-colors">{title}</h3>
+        <h3 className="font-semibold text-lg leading-snug line-clamp-2">{title}</h3>
         
         <div className="mt-3 space-y-2">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Calendar className="h-4 w-4 text-primary" />
-            <span>{date}</span>
+            <Calendar className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            <span>{formatCardDate(date)}</span>
           </div>
           {(time ?? "") && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Clock className="h-4 w-4 text-primary" />
+              <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden />
               <span>{time}</span>
             </div>
           )}
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <MapPin className="h-4 w-4 text-primary" />
+            <MapPin className="h-4 w-4 shrink-0 text-primary" aria-hidden />
             <span className="truncate">{location}</span>
           </div>
           {attendees !== undefined && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Users className="h-4 w-4 text-primary" />
+              <Users className="h-4 w-4 shrink-0 text-primary" aria-hidden />
               <span>{attendees} attending</span>
             </div>
           )}
         </div>
 
-        <div className="mt-4 flex gap-2">
-          <Button size="sm" className="flex-1" type="button">RSVP</Button>
-          <Button size="sm" variant="outline" type="button">Details</Button>
+        <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-sm font-semibold text-primary">
+          <span>View details</span>
+          <ChevronRight className="h-4 w-4" aria-hidden />
         </div>
       </div>
     </Link>

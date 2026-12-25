@@ -10,7 +10,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { UserPlus } from "lucide-react";
+import { Loader2, UserPlus } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { userApi } from "@/lib/api";
 
@@ -88,6 +88,7 @@ export function RequestContactDialog({
             Cancel
           </Button>
           <Button onClick={() => void handleSubmit()} disabled={submitting}>
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
             {submitting ? "Sending…" : "Send request"}
           </Button>
         </DialogFooter>

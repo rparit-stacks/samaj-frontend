@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const AUTOPLAY_MS = 4500;
 const MAX_BANNERS = 5;
@@ -63,18 +64,18 @@ export function BannerCarousel() {
     if (banner.redirectType === "INTERNAL") {
       navigate(target);
     } else {
-      window.open(target, "_blank", "noopener,noreferrer");
+      window.location.assign(target);
     }
   };
 
   if (isLoading) {
-    return <div className="w-full aspect-[16/7] sm:aspect-[16/6] rounded-lg bg-slate-200 animate-pulse mb-6" />;
+    return <Skeleton className="w-full aspect-[16/7] sm:aspect-[16/6] rounded-2xl" />;
   }
   if (banners.length === 0) return null;
 
   return (
     <div
-      className="relative w-full overflow-hidden rounded-lg mb-6 group"
+      className="relative w-full overflow-hidden rounded-2xl border border-border shadow-sm group"
       onMouseEnter={() => (pausedRef.current = true)}
       onMouseLeave={() => (pausedRef.current = false)}
       onTouchStart={() => (pausedRef.current = true)}
@@ -89,7 +90,7 @@ export function BannerCarousel() {
             const clickable = !!banner.redirectTarget?.trim();
             return (
               <div key={banner.id} className="relative min-w-0 shrink-0 grow-0 basis-full">
-                <div className="relative w-full aspect-[16/7] sm:aspect-[16/6] bg-slate-100">
+                <div className="relative w-full aspect-[16/7] sm:aspect-[16/6] bg-muted">
                   <img
                     src={banner.imageUrl}
                     alt={banner.title || "Banner"}
@@ -101,13 +102,13 @@ export function BannerCarousel() {
                     <button
                       type="button"
                       onClick={() => handleBannerClick(banner)}
-                      className="absolute inset-0 cursor-pointer"
+                      className="press-sm absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       aria-label={banner.title ? `Open ${banner.title}` : "Open banner link"}
                     />
                   )}
                   {banner.title && (
-                    <div className="pointer-events-none absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/60 to-transparent p-4 pb-7">
-                      <h3 className="text-white font-semibold text-sm sm:text-base">{banner.title}</h3>
+                    <div className="pointer-events-none absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/65 to-transparent p-4 pb-8">
+                      <h3 className="text-white font-semibold text-sm sm:text-base line-clamp-2">{banner.title}</h3>
                     </div>
                   )}
                 </div>
@@ -122,7 +123,7 @@ export function BannerCarousel() {
           <button
             type="button"
             onClick={() => emblaApi?.scrollPrev()}
-            className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 bg-white/80 hover:bg-white text-slate-900 p-2 rounded-full transition-opacity opacity-0 group-hover:opacity-100"
+            className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white text-foreground h-11 w-11 items-center justify-center rounded-full shadow transition-opacity opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             aria-label="Previous banner"
           >
             <ChevronLeft className="h-5 w-5" />
@@ -130,23 +131,28 @@ export function BannerCarousel() {
           <button
             type="button"
             onClick={() => emblaApi?.scrollNext()}
-            className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 bg-white/80 hover:bg-white text-slate-900 p-2 rounded-full transition-opacity opacity-0 group-hover:opacity-100"
+            className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white text-foreground h-11 w-11 items-center justify-center rounded-full shadow transition-opacity opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             aria-label="Next banner"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
-          <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-2">
+          <div className="absolute bottom-1 left-0 right-0 flex justify-center">
             {banners.map((b, index) => (
               <button
                 key={b.id}
                 type="button"
                 onClick={() => emblaApi?.scrollTo(index)}
-                className={cn(
-                  "h-2 rounded-full transition-all",
-                  index === selected ? "w-5 bg-white" : "w-2 bg-white/60"
-                )}
+                className="flex h-6 w-6 items-center justify-center"
                 aria-label={`Go to banner ${index + 1}`}
-              />
+                aria-current={index === selected}
+              >
+                <span
+                  className={cn(
+                    "block h-2 rounded-full transition-colors duration-200",
+                    index === selected ? "w-5 bg-white" : "w-2 bg-white/60"
+                  )}
+                />
+              </button>
             ))}
           </div>
         </>

@@ -1,159 +1,178 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { CalendarDays, ExternalLink, Share2, Trophy } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
-import { achieversApi, type AchievementFieldItem } from "@/lib/api";
+import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
-import { Loader2, ArrowLeft, ExternalLink, Trophy } from "lucide-react";
+import { ImageLightbox } from "@/components/ImageLightbox";
+import { ShareDialog } from "@/components/dialogs/ShareDialog";
+import { useAuth } from "@/context/AuthContext";
+import { achieversApi, type AchievementFieldItem } from "@/lib/api";
+import { AchievementDetailSkeleton, StatusChip } from "@/components/achievements/AchievementParts";
+import {
+  achievedDateOf, categoryOf, descriptionOf, extraFieldsOf, initialsOf, photosOf,
+} from "@/components/achievements/achievement-utils";
 
-function FieldBlock({ f }: { f: AchievementFieldItem }) {
-  const label = f.label || "Field";
-  switch (f.type) {
-    case "LONG_TEXT":
-      return (
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-          <p className="text-sm text-foreground whitespace-pre-wrap">{f.value}</p>
-        </div>
-      );
-    case "DATE":
-      return (
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-          <p className="text-sm text-foreground">{f.value ? new Date(f.value).toLocaleDateString("en-IN") : "—"}</p>
-        </div>
-      );
-    case "LINK":
-      return (
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-          {f.value ? (
-            <a
-              href={f.value}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm text-primary inline-flex items-center gap-1 break-all"
-            >
-              {f.value} <ExternalLink className="h-3 w-3 flex-shrink-0" />
-            </a>
-          ) : (
-            <p className="text-sm text-muted-foreground">—</p>
-          )}
-        </div>
-      );
-    case "IMAGE":
-      return (
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-          {f.value ? (
-            <img src={f.value} alt={label} className="max-h-64 rounded-xl border object-contain bg-muted/30" />
-          ) : (
-            <p className="text-sm text-muted-foreground">—</p>
-          )}
-        </div>
-      );
-    default:
-      return (
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-          <p className="text-sm text-foreground">{f.value || "—"}</p>
-        </div>
-      );
+function ExtraField({ f }: { f: AchievementFieldItem }) {
+  const type = (f.type || "").toUpperCase();
+  const label = f.label || "Detail";
+  let value: React.ReactNode;
+  if (type === "LINK") {
+    value = (
+      <a href={f.value} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 break-all text-[15px] font-medium text-primary underline-offset-2 hover:underline">
+        {f.value} <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
+      </a>
+    );
+  } else if (type === "DATE") {
+    const d = new Date(f.value);
+    value = <p className="text-[15px] text-foreground">{Number.isNaN(d.getTime()) ? f.value : d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</p>;
+  } else {
+    value = <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground">{f.value}</p>;
   }
+  return (
+    <div className="space-y-1">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
 }
 
 export default function AchievementDetail() {
   const { id } = useParams<{ id: string }>();
-  const { data, isLoading, error } = useQuery({
+  const { user } = useAuth();
+  const [lightbox, setLightbox] = useState<number | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const query = useQuery({
     queryKey: ["achievers", "detail", id],
     queryFn: () => achieversApi.get(id!),
     enabled: !!id,
   });
+  const data = query.data;
+
+  if (query.isLoading) {
+    return (
+      <AppLayout title="Achievement">
+        <AchievementDetailSkeleton />
+      </AppLayout>
+    );
+  }
+  if (query.isError || !data) {
+    return (
+      <AppLayout title="Achievement">
+        <div className="mx-auto max-w-2xl p-4 md:p-6">
+          <ErrorState error={query.error} onRetry={() => query.refetch()} retrying={query.isRefetching} />
+        </div>
+      </AppLayout>
+    );
+  }
+
+  const photos = photosOf(data);
+  const description = descriptionOf(data);
+  const date = achievedDateOf(data);
+  const category = categoryOf(data);
+  const extras = extraFieldsOf(data);
+  const isOwner = !!user?.id && user.id === data.userId;
+  const showStatus = isOwner || data.status?.toUpperCase() !== "APPROVED";
 
   return (
     <AppLayout title="Achievement">
-      <div className="p-4 md:p-6 max-w-2xl mx-auto space-y-4">
-        <Button variant="ghost" size="sm" asChild className="gap-1 -ml-2 text-muted-foreground">
-          <Link to="/achievements">
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </Link>
-        </Button>
-
-        {isLoading && (
-          <div className="flex justify-center py-16 text-muted-foreground">
-            <Loader2 className="h-7 w-7 animate-spin" />
-          </div>
-        )}
-
-        {error && (
-          <p className="text-center text-sm text-destructive py-8">
-            {(error as Error).message || "Could not load achievement."}
-          </p>
-        )}
-
-        {data && (
-          <div className="space-y-5">
-            <div className="rounded-2xl border border-border/60 bg-card p-5 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="h-14 w-14 rounded-full bg-primary/10 overflow-hidden flex-shrink-0">
-                  {data.userAvatarUrl ? (
-                    <img src={data.userAvatarUrl} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="h-full w-full flex items-center justify-center text-primary font-bold">
-                      {(data.userName || "?").slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Trophy className="h-5 w-5 text-amber-600 flex-shrink-0" />
-                    <h1 className="text-lg font-bold text-foreground leading-snug">{data.headline}</h1>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 mt-2">
-                    {data.userProfileKey ? (
-                      <Link
-                        to={`/profile/${encodeURIComponent(data.userProfileKey)}`}
-                        className="text-sm font-medium text-primary hover:underline"
-                      >
-                        {data.userName}
-                      </Link>
-                    ) : (
-                      <span className="text-sm font-medium text-foreground">{data.userName}</span>
-                    )}
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                        data.status === "APPROVED"
-                          ? "bg-emerald-500/10 text-emerald-700"
-                          : data.status === "PENDING"
-                            ? "bg-amber-500/10 text-amber-800"
-                            : "bg-red-500/10 text-red-700"
-                      }`}
-                    >
-                      {data.status}
-                    </span>
-                  </div>
-                  {data.status === "REJECTED" && data.rejectionReason && (
-                    <p className="text-xs text-destructive mt-2 bg-destructive/5 rounded-lg px-3 py-2">
-                      {data.rejectionReason}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-5 rounded-2xl border border-border/60 bg-card p-5">
-              <h2 className="text-sm font-semibold text-foreground">Details</h2>
-              <div className="space-y-5 divide-y divide-border/50">
-                {data.fields.map((f) => (
-                  <div key={f.id} className="pt-4 first:pt-0">
-                    <FieldBlock f={f} />
-                  </div>
+      <div className="mx-auto max-w-2xl space-y-5 p-4 pb-24 md:p-6">
+        {photos.length > 0 && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              aria-label="View photo full screen"
+              onClick={() => setLightbox(0)}
+              className="press-sm block w-full overflow-hidden rounded-2xl bg-muted shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <img src={photos[0]} alt={`${data.headline}${data.userName ? `, ${data.userName}` : ""}`} className="aspect-[4/3] w-full object-cover" />
+            </button>
+            {photos.length > 1 && (
+              <div className="grid grid-cols-4 gap-2">
+                {photos.slice(1, 5).map((src, i) => (
+                  <button
+                    key={src + i}
+                    type="button"
+                    aria-label={`View photo ${i + 2} full screen`}
+                    onClick={() => setLightbox(i + 1)}
+                    className="press overflow-hidden rounded-xl bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <img src={src} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+                  </button>
                 ))}
               </div>
-            </div>
+            )}
           </div>
         )}
+
+        <header className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary/25 px-2.5 py-1 text-xs font-medium text-secondary-foreground">
+              <Trophy className="h-3.5 w-3.5" aria-hidden /> Achievement
+            </span>
+            {category && <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">{category}</span>}
+            {showStatus && <StatusChip status={data.status} />}
+          </div>
+          <h1 className="text-2xl font-bold leading-tight text-foreground">{data.headline}</h1>
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-sm font-semibold text-primary" aria-hidden>
+              {data.userAvatarUrl ? <img src={data.userAvatarUrl} alt="" className="h-full w-full object-cover" /> : initialsOf(data.userName || "")}
+            </div>
+            <div className="min-w-0">
+              {data.userProfileKey ? (
+                <Link to={`/profile/${encodeURIComponent(data.userProfileKey)}`} className="inline-flex min-h-11 items-center truncate text-base font-semibold text-primary hover:underline">
+                  {data.userName}
+                </Link>
+              ) : (
+                <p className="truncate text-base font-semibold">{data.userName}</p>
+              )}
+              {date && (
+                <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <CalendarDays className="h-4 w-4" aria-hidden />
+                  {date.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+                </p>
+              )}
+            </div>
+          </div>
+          {data.status?.toUpperCase() === "REJECTED" && data.rejectionReason && isOwner && (
+            <p role="status" className="rounded-xl bg-destructive/5 px-4 py-3 text-sm text-foreground">
+              <span className="font-semibold">Why it was not published: </span>
+              {data.rejectionReason}
+            </p>
+          )}
+        </header>
+
+        {description && (
+          <section className="rounded-2xl border border-border/60 bg-card p-5 shadow-card">
+            <p className="whitespace-pre-wrap text-base leading-relaxed text-foreground/90">{description}</p>
+          </section>
+        )}
+
+        {extras.length > 0 && (
+          <section className="space-y-4 rounded-2xl border border-border/60 bg-card p-5 shadow-card">
+            <h2 className="text-lg font-semibold">More details</h2>
+            <dl className="space-y-4 divide-y divide-border/50 [&>div:not(:first-child)]:pt-4">
+              {extras.map((f) => (
+                <ExtraField key={f.id} f={f} />
+              ))}
+            </dl>
+          </section>
+        )}
+
+        <Button variant="outline" className="press min-h-12 w-full gap-2" onClick={() => setShareOpen(true)}>
+          <Share2 className="h-4 w-4" aria-hidden /> Share
+        </Button>
       </div>
+
+      <ImageLightbox
+        images={photos.map((url) => ({ url, alt: data.headline }))}
+        startIndex={lightbox ?? 0}
+        open={lightbox !== null}
+        onClose={() => setLightbox(null)}
+      />
+      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} title={data.headline} url={`${window.location.origin}/achievements/${data.id}`} />
     </AppLayout>
   );
 }

@@ -12,6 +12,7 @@ import {
   type LoginChallenge,
   type UserResponse,
 } from "@/lib/api";
+import { clearFeedCache } from "@/lib/communityFeedCache";
 
 /** Reads the FCM token injected by the Android WebView, if available. */
 function getNativeFcmToken(): string | null {
@@ -226,6 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem("refreshToken");
     localStorage.removeItem("accessTokenExpiresAt");
     localStorage.removeItem("samajUserId");
+    clearFeedCache();
     setUser(null);
   }, []);
 

@@ -1,16 +1,10 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Camera } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Camera, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { userApi } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
 import { ImageUploadField } from "@/components/ImageUploadField";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -22,12 +16,7 @@ interface ChangeBackgroundDialogProps {
   onUpdated?: (nextUrl: string | null) => void;
 }
 
-export function ChangeBackgroundDialog({
-  open,
-  onOpenChange,
-  currentUrl,
-  onUpdated,
-}: ChangeBackgroundDialogProps) {
+export function ChangeBackgroundDialog({ open, onOpenChange, currentUrl, onUpdated }: ChangeBackgroundDialogProps) {
   const [url, setUrl] = useState(currentUrl || "");
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
@@ -36,6 +25,8 @@ export function ChangeBackgroundDialog({
   useEffect(() => {
     if (open) setUrl(currentUrl || "");
   }, [open, currentUrl]);
+
+  const unchanged = url === (currentUrl || "");
 
   const handleSubmit = async () => {
     setSaving(true);
@@ -49,41 +40,29 @@ export function ChangeBackgroundDialog({
       onUpdated?.(next);
       onOpenChange(false);
     } catch (err) {
-      toast({
-        title: "Error",
-        description: err instanceof Error ? err.message : "Failed to update cover",
-        variant: "destructive",
-      });
+      toast({ title: "Could not update cover", description: friendlyErrorText(err), variant: "destructive" });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(v) => (saving ? undefined : onOpenChange(v))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Camera className="h-5 w-5 text-primary" />
             Cover photo
           </DialogTitle>
-          <DialogDescription>Upload a wide photo for your profile cover.</DialogDescription>
+          <DialogDescription>Upload a wide photo for the top of your profile, then press Save.</DialogDescription>
         </DialogHeader>
-        <div className="py-1">
-          <ImageUploadField
-            value={url}
-            onChange={setUrl}
-            folder="background"
-            auth="user"
-            variant="cover"
-            label="Cover"
-          />
-        </div>
+        <ImageUploadField value={url} onChange={setUrl} folder="background" auth="user" variant="cover" label="Cover" />
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="outline" className="h-12" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={() => void handleSubmit()} disabled={saving || url === (currentUrl || "")}>
+          <Button className="h-12" onClick={() => void handleSubmit()} disabled={saving || unchanged}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             {saving ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>

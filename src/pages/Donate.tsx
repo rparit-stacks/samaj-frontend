@@ -1,16 +1,18 @@
 import { useState, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Heart, IndianRupee, CheckCircle2, Clock, XCircle, Loader2, HandCoins } from "lucide-react";
+import { Heart, IndianRupee, Loader2, HandCoins, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { donationApi, type DonationItemDto } from "@/lib/api";
+import { donationApi } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { DonationHistorySkeleton, DonationRow } from "@/components/donate/DonationHistory";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
 
@@ -51,16 +53,6 @@ function loadRazorpayScript(): Promise<void> {
   });
 }
 
-function formatAmount(paise: number): string {
-  return "₹" + (paise / 100).toLocaleString("en-IN");
-}
-
-function statusBadge(status: DonationItemDto["status"]) {
-  if (status === "SUCCESS") return <Badge className="bg-green-100 text-green-800 hover:bg-green-100"><CheckCircle2 className="h-3 w-3 mr-1" />Success</Badge>;
-  if (status === "FAILED") return <Badge className="bg-red-100 text-red-800 hover:bg-red-100"><XCircle className="h-3 w-3 mr-1" />Failed</Badge>;
-  return <Badge className="bg-yellow-100 text-yellow-800 hover:bg-yellow-100"><Clock className="h-3 w-3 mr-1" />Pending</Badge>;
-}
-
 export default function Donate() {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -70,15 +62,18 @@ export default function Donate() {
   const [notes, setNotes] = useState("");
   const [paying, setPaying] = useState(false);
 
-  const { data: config, isLoading: configLoading } = useQuery({
+  const configQuery = useQuery({
     queryKey: ["donation", "config"],
     queryFn: donationApi.config,
   });
+  const config = configQuery.data;
+  const configLoading = configQuery.isLoading;
 
-  const { data: myDonations, isLoading: historyLoading } = useQuery({
+  const historyQuery = useQuery({
     queryKey: ["donation", "my"],
     queryFn: () => donationApi.myDonations({ size: 20 }),
   });
+  const myDonations = historyQuery.data;
 
   const verifyMutation = useMutation({
     mutationFn: donationApi.verifyPayment,
@@ -89,23 +84,23 @@ export default function Donate() {
       setCustomAmount("");
       setNotes("");
     },
-    onError: () => toast.error("Payment verification failed. Please contact support."),
+    onError: (err) =>
+      toast.error(`Payment verification failed. Please contact support. ${friendlyErrorText(err)}`),
   });
 
-  const getAmountRupees = (): number => {
+  const amountRupees = (() => {
     if (selectedPreset !== null) return selectedPreset;
     const parsed = parseFloat(customAmount.replace(/,/g, ""));
     return isNaN(parsed) ? 0 : parsed;
-  };
-
-  const amountRupees = getAmountRupees();
+  })();
   const amountPaise = Math.round(amountRupees * 100);
 
-  const minRupees = config ? config.minAmountPaise / 100 : 50;
-  const maxRupees = config ? config.maxAmountPaise / 100 : 100000;
+  const minRupees = config ? config.minAmountPaise / 100 : 0;
+  const maxRupees = config ? config.maxAmountPaise / 100 : 0;
+  const presets = config ? PRESET_AMOUNTS.filter((a) => a >= minRupees && a <= maxRupees) : [];
 
-  const amountValid = amountRupees >= minRupees && amountRupees <= maxRupees;
-  const canDonate = config?.enabled && config.keyId && amountValid && !paying;
+  const amountValid = !!config && amountRupees >= minRupees && amountRupees <= maxRupees && amountRupees > 0;
+  const canDonate = !!config?.enabled && !!config.keyId && amountValid && !paying;
 
   const handleDonate = useCallback(async () => {
     if (!canDonate || !config) return;
@@ -124,15 +119,20 @@ export default function Donate() {
           name: (user?.metadata?.name as string) ?? undefined,
           contact: user?.phone ?? undefined,
         },
-        theme: { color: "#7c3aed" },
+        theme: { color: "#7e1a33" },
         handler: async (response) => {
-          await verifyMutation.mutateAsync({
-            razorpayOrderId: response.razorpay_order_id,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-            notes: notes || undefined,
-          });
-          setPaying(false);
+          try {
+            await verifyMutation.mutateAsync({
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+              notes: notes || undefined,
+            });
+          } catch {
+            // onError of the mutation already shows the failure toast
+          } finally {
+            setPaying(false);
+          }
         },
         modal: {
           ondismiss: () => {
@@ -144,191 +144,171 @@ export default function Donate() {
       rzp.open();
     } catch (err) {
       setPaying(false);
-      toast.error(err instanceof Error ? err.message : "Could not start payment");
+      toast.error(friendlyErrorText(err));
     }
   }, [canDonate, config, amountPaise, notes, user, verifyMutation]);
 
   return (
-    <AppLayout>
-      <div className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-        {/* Hero */}
-        <div className="rounded-2xl bg-gradient-to-br from-primary/10 via-purple-50 to-pink-50 dark:from-primary/20 dark:via-purple-950/20 dark:to-pink-950/20 p-6 text-center border border-primary/10">
-          <div className="flex justify-center mb-3">
-            <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
-              <HandCoins className="h-7 w-7 text-primary" />
-            </div>
+    <AppLayout
+      title="Donate"
+      pullToRefresh={async () => {
+        await Promise.all([configQuery.refetch(), historyQuery.refetch()]);
+      }}
+    >
+      <div className="mx-auto w-full max-w-2xl space-y-6 p-4 md:p-6">
+        <section className="rounded-2xl bg-gradient-primary p-6 text-center text-primary-foreground shadow-card">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-secondary text-secondary-foreground">
+            <HandCoins className="h-7 w-7" aria-hidden="true" />
           </div>
-          <h1 className="text-2xl font-bold text-foreground">Support Our Samaj</h1>
-          <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
+          <h1 className="text-2xl font-bold">Support Our Samaj</h1>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed opacity-90">
             Your contribution helps us maintain and grow this platform for our entire community.
-            Every donation, big or small, makes a difference.
           </p>
-        </div>
+        </section>
 
-        {/* Donation Form */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <IndianRupee className="h-5 w-5 text-primary" />
-              Choose Amount
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {configLoading ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-3 gap-2">
-                  {[1, 2, 3, 4, 5, 6].map((i) => <Skeleton key={i} className="h-10" />)}
-                </div>
-                <Skeleton className="h-10" />
+        <section aria-labelledby="donate-amount-h" className="rounded-2xl border border-border/70 bg-card p-4 shadow-card md:p-5">
+          <h2 id="donate-amount-h" className="mb-4 flex items-center gap-2 text-lg font-semibold">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <IndianRupee className="h-5 w-5" aria-hidden="true" />
+            </span>
+            Choose amount
+          </h2>
+
+          {configLoading ? (
+            <div className="space-y-4" aria-hidden="true">
+              <div className="grid grid-cols-3 gap-3">
+                {[1, 2, 3, 4, 5, 6].map((i) => <Skeleton key={i} className="h-12 rounded-xl" />)}
               </div>
-            ) : !config?.enabled ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <Heart className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                <p className="font-medium">Donations are not available right now</p>
-                <p className="text-sm mt-1">Please check back later</p>
-              </div>
-            ) : (
-              <>
-                {/* Preset amount grid */}
-                <div className="grid grid-cols-3 gap-2">
-                  {PRESET_AMOUNTS.map((amount) => (
-                    <button
-                      key={amount}
-                      onClick={() => {
-                        setSelectedPreset(amount);
-                        setCustomAmount("");
-                      }}
-                      className={cn(
-                        "h-10 rounded-lg border text-sm font-medium transition-all",
-                        selectedPreset === amount
-                          ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                          : "bg-background hover:bg-muted border-input text-foreground"
-                      )}
-                    >
-                      ₹{amount.toLocaleString("en-IN")}
-                    </button>
-                  ))}
+              <Skeleton className="h-12 rounded-xl" />
+              <Skeleton className="h-24 rounded-xl" />
+              <Skeleton className="h-12 rounded-xl" />
+            </div>
+          ) : configQuery.isError ? (
+            <ErrorState compact error={configQuery.error} onRetry={() => configQuery.refetch()} retrying={configQuery.isRefetching} />
+          ) : !config?.enabled ? (
+            <EmptyState
+              icon={<Heart className="h-8 w-8 text-primary" />}
+              title="Donations are not available right now"
+              description="Please check back later."
+              className="py-8"
+            />
+          ) : (
+            <div className="space-y-5">
+              {presets.length > 0 && (
+                <div role="radiogroup" aria-label="Quick amounts" className="grid grid-cols-3 gap-3">
+                  {presets.map((amount) => {
+                    const active = selectedPreset === amount;
+                    return (
+                      <button
+                        key={amount}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setSelectedPreset(amount);
+                          setCustomAmount("");
+                        }}
+                        className={cn(
+                          "press min-h-[48px] select-none rounded-xl border text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          active ? "border-primary bg-primary text-primary-foreground shadow-sm" : "border-border bg-card text-foreground",
+                        )}
+                      >
+                        ₹{amount.toLocaleString("en-IN")}
+                      </button>
+                    );
+                  })}
                 </div>
+              )}
 
-                {/* Custom amount */}
-                <div>
-                  <Label htmlFor="custom-amount">Custom Amount (₹)</Label>
-                  <div className="relative mt-1">
-                    <IndianRupee className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="custom-amount"
-                      type="number"
-                      min={minRupees}
-                      max={maxRupees}
-                      step="1"
-                      value={customAmount}
-                      onChange={(e) => {
-                        setCustomAmount(e.target.value);
-                        setSelectedPreset(null);
-                      }}
-                      placeholder={`${minRupees} – ${maxRupees.toLocaleString("en-IN")}`}
-                      className="pl-9"
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Min ₹{minRupees.toLocaleString("en-IN")} · Max ₹{maxRupees.toLocaleString("en-IN")}
-                  </p>
-                </div>
-
-                {/* Note */}
-                <div>
-                  <Label htmlFor="notes">Message (optional)</Label>
-                  <Textarea
-                    id="notes"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Share a message with your donation..."
-                    className="mt-1 min-h-[80px] resize-none"
-                    maxLength={500}
+              <div className="space-y-2">
+                <Label htmlFor="custom-amount">Or enter your own amount (₹)</Label>
+                <div className="relative">
+                  <IndianRupee className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                  <Input
+                    id="custom-amount"
+                    type="number"
+                    inputMode="numeric"
+                    min={minRupees}
+                    max={maxRupees}
+                    step="1"
+                    value={customAmount}
+                    onChange={(e) => {
+                      setCustomAmount(e.target.value);
+                      setSelectedPreset(null);
+                    }}
+                    placeholder={`${minRupees.toLocaleString("en-IN")} to ${maxRupees.toLocaleString("en-IN")}`}
+                    aria-invalid={amountRupees > 0 && !amountValid}
+                    className="pl-10"
                   />
                 </div>
-
-                {/* Amount preview + donate button */}
-                <div className="pt-2 border-t space-y-3">
-                  {amountRupees > 0 && (
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-muted-foreground">Donation amount</span>
-                      <span className={cn("font-semibold text-base", amountValid ? "text-green-600" : "text-red-500")}>
-                        ₹{amountRupees.toLocaleString("en-IN")}
-                        {!amountValid && (
-                          <span className="ml-2 text-xs font-normal">
-                            (must be ₹{minRupees}–₹{maxRupees.toLocaleString("en-IN")})
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  <Button
-                    onClick={handleDonate}
-                    disabled={!canDonate}
-                    className="w-full h-11 text-base gap-2"
-                    size="lg"
-                  >
-                    {paying ? (
-                      <>
-                        <Loader2 className="h-5 w-5 animate-spin" />
-                        Processing...
-                      </>
-                    ) : (
-                      <>
-                        <Heart className="h-5 w-5" />
-                        Donate{amountValid ? ` ₹${amountRupees.toLocaleString("en-IN")}` : ""}
-                      </>
-                    )}
-                  </Button>
-                  {!config.keyId && (
-                    <p className="text-xs text-center text-muted-foreground">
-                      Payment gateway is not configured yet
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Donation History */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Your Donation History</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {historyLoading ? (
-              <div className="space-y-3">
-                {[1, 2].map((i) => <Skeleton key={i} className="h-14" />)}
+                {amountRupees > 0 && !amountValid ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    Amount must be between ₹{minRupees.toLocaleString("en-IN")} and ₹{maxRupees.toLocaleString("en-IN")}.
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Minimum ₹{minRupees.toLocaleString("en-IN")}, maximum ₹{maxRupees.toLocaleString("en-IN")}.
+                  </p>
+                )}
               </div>
-            ) : !myDonations?.content.length ? (
-              <p className="text-sm text-muted-foreground text-center py-6">
-                No donations yet. Be the first to contribute!
-              </p>
-            ) : (
+
               <div className="space-y-2">
-                {myDonations.content.map((d) => (
-                  <div
-                    key={d.id}
-                    className="flex items-center justify-between rounded-lg border bg-muted/30 px-4 py-3"
-                  >
-                    <div>
-                      <p className="font-medium text-sm">{formatAmount(d.amountPaise)}</p>
-                      {d.notes && (
-                        <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{d.notes}</p>
-                      )}
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {d.createdAt ? new Date(d.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"}
-                      </p>
-                    </div>
-                    <div>{statusBadge(d.status)}</div>
-                  </div>
-                ))}
+                <Label htmlFor="notes">Message (optional)</Label>
+                <Textarea
+                  id="notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="e.g. In memory of a loved one"
+                  maxLength={500}
+                  rows={3}
+                />
+                <p className="text-right text-xs tabular-nums text-muted-foreground">{notes.length}/500</p>
               </div>
-            )}
-          </CardContent>
-        </Card>
+
+              <div className="space-y-3 border-t border-border pt-4">
+                {amountValid && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">Donation amount</span>
+                    <span className="text-xl font-bold text-success">₹{amountRupees.toLocaleString("en-IN")}</span>
+                  </div>
+                )}
+                <Button onClick={handleDonate} disabled={!canDonate} size="lg" className="press h-12 w-full gap-2 text-base" aria-busy={paying}>
+                  {paying ? <Loader2 className="h-5 w-5 animate-spin" /> : <Heart className="h-5 w-5" />}
+                  {paying ? "Processing..." : `Donate${amountValid ? ` ₹${amountRupees.toLocaleString("en-IN")}` : ""}`}
+                </Button>
+                {!config.keyId && (
+                  <p className="text-center text-sm text-muted-foreground">Payment gateway is not configured yet.</p>
+                )}
+                {config.keyId && (
+                  <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    Payments are processed securely by Razorpay.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section aria-labelledby="donate-history-h" className="space-y-3">
+          <h2 id="donate-history-h" className="px-1 text-lg font-semibold">Your donation history</h2>
+          {historyQuery.isLoading ? (
+            <DonationHistorySkeleton />
+          ) : historyQuery.isError ? (
+            <ErrorState compact error={historyQuery.error} onRetry={() => historyQuery.refetch()} retrying={historyQuery.isRefetching} />
+          ) : !myDonations?.content.length ? (
+            <EmptyState
+              icon="heart"
+              title="No donations yet"
+              description="Your contributions will appear here after you donate."
+              className="py-8"
+            />
+          ) : (
+            <ul className="space-y-3">
+              {myDonations.content.map((d) => <DonationRow key={d.id} d={d} />)}
+            </ul>
+          )}
+        </section>
       </div>
     </AppLayout>
   );

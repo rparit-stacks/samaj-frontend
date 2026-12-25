@@ -1,97 +1,89 @@
-import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { MessageCircle } from "lucide-react";
 import { MatrimonyLayout } from "@/components/layout/MatrimonyLayout";
-import { Button } from "@/components/ui/button";
-import { ChevronLeft, Loader2, MessageCircle, ChevronRight } from "lucide-react";
+import { PullToRefresh } from "@/components/layout/PullToRefresh";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { ChatListRow, ChatRowsSkeleton } from "@/components/matrimony/view-chat-parts";
 import { matrimonyApi } from "@/lib/api";
 
-function ChatListRow({ conversationId, otherProfileId }: { conversationId: string; otherProfileId: string }) {
-  const { data: p, isLoading } = useQuery({
-    queryKey: ["matrimony-profile", otherProfileId],
-    queryFn: () => matrimonyApi.getProfile(otherProfileId),
-    enabled: !!otherProfileId,
-  });
-  return (
-    <Link to={`/matrimony/chats/${conversationId}`}>
-      <div className="flex items-center justify-between gap-3 rounded-xl border bg-card p-4 hover:bg-muted/50 transition-colors">
-        <div className="min-w-0">
-          <p className="font-medium truncate">{isLoading ? "…" : p?.displayName ?? "Profile"}</p>
-          <p className="text-xs text-muted-foreground truncate">{p?.city ?? ""}</p>
-        </div>
-        <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
-      </div>
-    </Link>
-  );
-}
-
 export default function MatrimonyChats() {
-  const { data: summary } = useQuery({
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+
+  const summaryQ = useQuery({
     queryKey: ["matrimony-me"],
+    staleTime: 45_000,
+    refetchOnWindowFocus: false,
     queryFn: () => matrimonyApi.meSummary(),
   });
+  const summary = summaryQ.data;
+  const myProfileIds = useMemo(() => new Set((summary?.profiles ?? []).map((p) => p.id)), [summary?.profiles]);
 
-  const myProfileIds = new Set((summary?.profiles ?? []).map((p) => p.id));
-
-  const { data: conversations, isLoading, error } = useQuery({
+  const convQ = useQuery({
     queryKey: ["matrimony-conversations"],
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
     queryFn: () => matrimonyApi.listConversations(),
     enabled: summary?.canBrowse === true,
   });
+  const conversations = convQ.data ?? [];
+
+  const refresh = async () => {
+    await Promise.all([
+      summaryQ.refetch(),
+      convQ.refetch(),
+      qc.invalidateQueries({ queryKey: ["matrimony-chat-preview"] }),
+    ]);
+  };
+
+  const loading = summaryQ.isLoading || (summary?.canBrowse === true && convQ.isLoading);
 
   return (
     <MatrimonyLayout title="Matrimony chats">
-      <div className="p-4 md:p-6 max-w-lg mx-auto space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <Link to="/matrimony">
-            <Button variant="ghost" size="sm" className="gap-2 -ml-2">
-              <ChevronLeft className="h-4 w-4" />
-              Matrimony
-            </Button>
-          </Link>
-          <Link to="/matrimony/dashboard">
-            <Button variant="outline" size="sm">
-              Dashboard
-            </Button>
-          </Link>
-        </div>
-
-        <h1 className="text-xl font-bold flex items-center gap-2">
-          <MessageCircle className="h-6 w-6 text-pink-500" />
-          Chats
-        </h1>
-        <p className="text-sm text-muted-foreground">Separate from main Samaj chat.</p>
-
-        {summary && !summary.canBrowse && (
-          <p className="text-sm text-muted-foreground rounded-xl border p-4">
-            Activate a matrimony profile to use matrimony messaging.
-          </p>
-        )}
-
-        {isLoading && (
-          <div className="flex justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <PullToRefresh onRefresh={refresh} className="h-[calc(100dvh-9rem)] overflow-y-auto md:h-auto md:overflow-visible">
+        <div className="mx-auto max-w-2xl space-y-4 p-4 pb-8 md:p-6">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-bold">Chats</h1>
+            <p className="text-sm text-muted-foreground">Private conversations with members you have connected with. Separate from Samaj chat.</p>
           </div>
-        )}
 
-        {error && (
-          <p className="text-destructive text-sm">{(error as Error).message}</p>
-        )}
-
-        <ul className="space-y-2">
-          {(conversations ?? []).map((c) => {
-            const otherId = myProfileIds.has(c.profileIdLower) ? c.profileIdHigher : c.profileIdLower;
-            return (
-              <li key={c.id}>
-                <ChatListRow conversationId={c.id} otherProfileId={otherId} />
-              </li>
-            );
-          })}
-        </ul>
-
-        {!isLoading && conversations?.length === 0 && summary?.canBrowse && (
-          <p className="text-center text-muted-foreground py-8 text-sm">No conversations yet. Open chat from a profile.</p>
-        )}
-      </div>
+          {loading ? (
+            <ChatRowsSkeleton />
+          ) : summaryQ.isError ? (
+            <ErrorState error={summaryQ.error} onRetry={() => summaryQ.refetch()} retrying={summaryQ.isRefetching} />
+          ) : summary && !summary.canBrowse ? (
+            <EmptyState
+              icon={<MessageCircle className="h-8 w-8 text-primary" />}
+              title="Activate a profile to chat"
+              description="Matrimony messaging opens once you have an active matrimony profile."
+              action={{ label: "Go to my profiles", onClick: () => navigate("/matrimony/my") }}
+            />
+          ) : convQ.isError ? (
+            <ErrorState error={convQ.error} onRetry={() => convQ.refetch()} retrying={convQ.isRefetching} />
+          ) : conversations.length === 0 ? (
+            <EmptyState
+              icon={<MessageCircle className="h-8 w-8 text-primary" />}
+              title="No conversations yet"
+              description="Open a profile you have connected with and tap Message to start chatting."
+              action={{ label: "Browse profiles", onClick: () => navigate("/matrimony") }}
+            />
+          ) : (
+            <ul className="space-y-2">
+              {conversations.map((c, i) => {
+                const otherId = myProfileIds.has(c.profileIdLower) ? c.profileIdHigher : c.profileIdLower;
+                return (
+                  <li key={c.id} className="rise-in" style={{ "--i": Math.min(i, 8) } as React.CSSProperties}>
+                    <ChatListRow conversationId={c.id} otherProfileId={otherId} myProfileIds={myProfileIds} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </PullToRefresh>
     </MatrimonyLayout>
   );
 }

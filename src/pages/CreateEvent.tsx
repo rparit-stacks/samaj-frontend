@@ -1,147 +1,203 @@
-import { useState, useEffect } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarDays, Clock, FileText, ImageIcon, Loader2, MapPin, Plus, Trash2 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent } from "@/components/ui/card";
-import { SectionHeader } from "@/components/ui/section-header";
-import { Calendar, MapPin, Clock, Image as ImageIcon, Plus, Video as VideoIcon, X, ArrowLeft, ArrowRight, Star, Loader2 } from "lucide-react";
+import { ErrorState } from "@/components/ui/error-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { eventsApi, userApi, cloudApi } from "@/lib/api";
+import { useKeyboardInset } from "@/hooks/useKeyboardInset";
+import { eventsApi, userApi } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import { EventFormSkeleton } from "@/components/events/EventSkeletons";
+import { EventMediaEditor } from "@/components/events/EventMediaEditor";
+import { EVENT_TYPES, todayKey } from "@/components/events/eventUtils";
 
-const eventTypes = [
-  { id: "wedding", label: "Wedding" },
-  { id: "cultural", label: "Cultural Program" },
-  { id: "religious", label: "Religious Event" },
-  { id: "meeting", label: "Meeting" },
-  { id: "social", label: "Social Gathering" },
-  { id: "sports", label: "Sports" },
-  { id: "other", label: "Other" },
-];
-
-const MAX_PHOTOS = 5;
-const MAX_VIDEO_MB = 60;
-const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime"];
-
-const RequiredStar = () => <span className="text-destructive">*</span>;
-
-function todayISO() {
-  const d = new Date();
-  return d.toISOString().slice(0, 10);
-}
+type ScheduleRow = { time: string; activity: string };
 
 function isValidTime(s: string): boolean {
   if (!s || !s.trim()) return true;
   return /^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s.trim());
 }
 
+function Section({ icon: Icon, title, subtitle, children }: { icon: LucideIcon; title: string; subtitle: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-border/60 bg-card p-4 shadow-card md:p-6">
+      <div className="mb-5 flex items-center gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <Icon className="h-5 w-5" aria-hidden />
+        </div>
+        <div>
+          <h2 className="text-lg font-semibold leading-tight">{title}</h2>
+          <p className="text-sm text-muted-foreground">{subtitle}</p>
+        </div>
+      </div>
+      <div className="space-y-5">{children}</div>
+    </section>
+  );
+}
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} role="alert" className="text-sm text-destructive">
+      {message}
+    </p>
+  );
+}
+
 export default function CreateEventPage() {
+  const { id: editId } = useParams<{ id: string }>();
+  const isEdit = !!editId;
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { confirm, confirmDialog } = useConfirm();
+  const keyboardInset = useKeyboardInset();
+
   const [title, setTitle] = useState("");
   const [eventType, setEventType] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
-  const { id: editId } = useParams<{ id: string }>();
-  const isEdit = !!editId;
-  const queryClient = useQueryClient();
-  const [loadingEvent, setLoadingEvent] = useState(isEdit);
   const [photos, setPhotos] = useState<string[]>([]);
-  const [photosUploading, setPhotosUploading] = useState(false);
   const [videoUrl, setVideoUrl] = useState("");
-  const [videoUploading, setVideoUploading] = useState(false);
-  const [scheduleItems, setScheduleItems] = useState<{ time: string; activity: string }[]>([]);
+  const [scheduleItems, setScheduleItems] = useState<ScheduleRow[]>([]);
   const [organizerDisplayName, setOrganizerDisplayName] = useState("");
   const [organizerPhotoUrl, setOrganizerPhotoUrl] = useState("");
+  const [mediaBusy, setMediaBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
-  const { toast } = useToast();
-  const navigate = useNavigate();
+  const [saved, setSaved] = useState(false);
+  const initialSnapshot = useRef<string | null>(isEdit ? null : "");
 
+  const snapshot = useMemo(
+    () => JSON.stringify({ title, eventType, date, time, location, description, photos, videoUrl, scheduleItems }),
+    [title, eventType, date, time, location, description, photos, videoUrl, scheduleItems]
+  );
+
+  const eventQ = useQuery({
+    queryKey: ["event-edit", editId],
+    queryFn: () => eventsApi.getById(Number(editId)),
+    enabled: isEdit,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+
+  const loadedRef = useRef(false);
   useEffect(() => {
-    if (!editId) return;
-    let cancelled = false;
-    eventsApi
-      .getById(Number(editId))
-      .then((ev) => {
-        if (cancelled) return;
-        setTitle(ev.title);
-        setEventType(ev.type);
-        setDate(ev.date);
-        setTime(ev.time ?? "");
-        setLocation(ev.location);
-        setDescription(ev.description ?? "");
-        setPhotos(ev.photos && ev.photos.length > 0 ? ev.photos : ev.imageUrl ? [ev.imageUrl] : []);
-        setVideoUrl(ev.videoUrl ?? "");
-        setScheduleItems((ev.schedule ?? []).map((x) => ({ time: x.time ?? "", activity: x.activity ?? "" })));
-        if (ev.canEdit === false && !ev.isOrganizer) {
-          toast({ title: "You cannot edit this event.", variant: "destructive" });
-          navigate(`/events/${ev.id}`, { replace: true });
-        }
-      })
-      .catch((err: unknown) => {
-        toast({ title: "Could not load event", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
-        navigate("/events", { replace: true });
-      })
-      .finally(() => !cancelled && setLoadingEvent(false));
-    return () => {
-      cancelled = true;
+    const ev = eventQ.data;
+    if (!ev || loadedRef.current) return;
+    loadedRef.current = true;
+    if (ev.canEdit === false && !ev.isOrganizer) {
+      toast({ title: "You cannot edit this event.", variant: "destructive" });
+      navigate(`/events/${ev.id}`, { replace: true });
+      return;
+    }
+    const next = {
+      title: ev.title,
+      eventType: ev.type,
+      date: ev.date,
+      time: ev.time ?? "",
+      location: ev.location,
+      description: ev.description ?? "",
+      photos: ev.photos && ev.photos.length > 0 ? ev.photos : ev.imageUrl ? [ev.imageUrl] : [],
+      videoUrl: ev.videoUrl ?? "",
+      scheduleItems: (ev.schedule ?? []).map((x) => ({ time: x.time ?? "", activity: x.activity ?? "" })),
     };
+    initialSnapshot.current = JSON.stringify(next);
+    setTitle(next.title);
+    setEventType(next.eventType);
+    setDate(next.date);
+    setTime(next.time);
+    setLocation(next.location);
+    setDescription(next.description);
+    setPhotos(next.photos);
+    setVideoUrl(next.videoUrl);
+    setScheduleItems(next.scheduleItems);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editId]);
+  }, [eventQ.data]);
 
   useEffect(() => {
     if (isEdit) return;
-    userApi.getProfile().then((p) => {
-      if (p?.fullName) setOrganizerDisplayName(p.fullName);
-      if (p?.avatarUrl) setOrganizerPhotoUrl(p.avatarUrl);
-    }).catch(() => {});
-  }, []);
+    userApi
+      .getProfile()
+      .then((p) => {
+        if (p?.fullName) setOrganizerDisplayName(p.fullName);
+        if (p?.avatarUrl) setOrganizerPhotoUrl(p.avatarUrl);
+      })
+      .catch((err) => console.warn("Could not prefill organizer from profile", err));
+  }, [isEdit]);
 
-  function getValidationErrors(considerAllTouched = false): Record<string, string> {
+  const dirty = initialSnapshot.current !== null && snapshot !== initialSnapshot.current && !saved;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+
+  function getValidationErrors(all = false): Record<string, string> {
     const e: Record<string, string> = {};
-    if (considerAllTouched || touched.title !== undefined) {
-      if (!title.trim()) e.title = "Event title is required.";
+    if (all || touched.title) {
+      if (!title.trim()) e.title = "Enter an event title.";
       else if (title.trim().length < 3) e.title = "Title must be at least 3 characters.";
       else if (title.trim().length > 200) e.title = "Title must be at most 200 characters.";
     }
-    if (considerAllTouched || touched.eventType !== undefined) {
-      if (!eventType) e.eventType = "Please select an event type.";
+    if (all || touched.eventType) {
+      if (!eventType) e.eventType = "Choose an event type.";
     }
-    if (considerAllTouched || touched.date !== undefined) {
-      if (!date) e.date = "Date is required.";
-      else if (!isEdit && date < todayISO()) e.date = "Event date cannot be in the past.";
+    if (all || touched.date) {
+      if (!date) e.date = "Choose a date.";
+      else if (!isEdit && date < todayKey()) e.date = "The date cannot be in the past.";
     }
-    if (considerAllTouched || touched.time !== undefined) {
-      if (time && !isValidTime(time)) e.time = "Enter a valid time (e.g. 10:00).";
+    if (all || touched.time) {
+      if (time && !isValidTime(time)) e.time = "Enter a valid time, for example 10:00.";
     }
-    if (considerAllTouched || touched.location !== undefined) {
-      if (!location.trim()) e.location = "Venue / location is required.";
+    if (all || touched.location) {
+      if (!location.trim()) e.location = "Enter the venue or address.";
       else if (location.trim().length < 3) e.location = "Location must be at least 3 characters.";
     }
     return e;
   }
-
   const errors = getValidationErrors();
+  const touch = (f: string) => () => setTouched((p) => ({ ...p, [f]: true }));
+
+  const goBack = useCallback(() => navigate(isEdit ? `/events/${editId}` : "/events"), [navigate, isEdit, editId]);
+
+  const handleCancel = async () => {
+    if (dirty && !(await confirm({ title: "Discard changes?", description: "Your unsaved changes will be lost.", confirmLabel: "Discard", destructive: true }))) return;
+    goBack();
+  };
 
   const handleSubmit = async () => {
     setTouched({ title: true, eventType: true, date: true, time: true, location: true });
     const submitErrors = getValidationErrors(true);
-    if (Object.keys(submitErrors).length > 0) {
-      toast({ title: "Please fix the errors below.", variant: "destructive" });
+    const firstKey = Object.keys(submitErrors)[0];
+    if (firstKey) {
+      toast({ title: "Please fix the highlighted fields.", variant: "destructive" });
+      const target = { title: "event-title", eventType: "event-type", date: "event-date", time: "event-time", location: "event-location" }[firstKey];
+      if (target) document.getElementById(target)?.focus();
       return;
     }
-
+    if (mediaBusy) {
+      toast({ title: "Please wait for uploads to finish.", variant: "destructive" });
+      return;
+    }
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      if (photosUploading || videoUploading) {
-        toast({ title: "Please wait for uploads to finish.", variant: "destructive" });
-        return;
-      }
       const schedule = scheduleItems.filter((x) => x.time.trim() || x.activity.trim());
       if (isEdit) {
         const updated = await eventsApi.update(Number(editId), {
@@ -157,6 +213,7 @@ export default function CreateEventPage() {
         });
         await queryClient.invalidateQueries({ queryKey: ["event"] });
         await queryClient.invalidateQueries({ queryKey: ["events"] });
+        setSaved(true);
         toast({ title: "Event updated", description: "Your changes are live." });
         navigate(`/events/${updated.id}`);
         return;
@@ -174,354 +231,201 @@ export default function CreateEventPage() {
         organizerPhotoUrl: organizerPhotoUrl.trim() || undefined,
         schedule: schedule.length > 0 ? schedule : undefined,
       });
-
-      toast({
-        title: "Event Created",
-        description: "Your event is now visible to the community.",
-      });
+      await queryClient.invalidateQueries({ queryKey: ["events"] });
+      setSaved(true);
+      toast({ title: "Event created", description: "Your event is now visible to the community." });
       navigate(`/events/${created.id}`);
-    } catch (err: unknown) {
-      toast({
-        title: isEdit ? "Failed to update event" : "Failed to create event",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
+    } catch (err) {
+      toast({ title: isEdit ? "Could not save changes" : "Could not create event", description: friendlyErrorText(err), variant: "destructive" });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const addScheduleRow = () => {
-    setScheduleItems((prev) => [...prev, { time: "", activity: "" }]);
-  };
-  const updateSchedule = (index: number, field: "time" | "activity", value: string) => {
-    setScheduleItems((prev) => {
-      const next = [...prev];
-      next[index] = { ...next[index], [field]: value };
-      return next;
-    });
-  };
-  const removeScheduleRow = (index: number) => {
-    setScheduleItems((prev) => prev.filter((_, i) => i !== index));
-  };
+  const updateSchedule = (index: number, field: keyof ScheduleRow, value: string) =>
+    setScheduleItems((prev) => prev.map((r, i) => (i === index ? { ...r, [field]: value } : r)));
 
-  const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length === 0) return;
-    const room = MAX_PHOTOS - photos.length;
-    if (room <= 0) {
-      toast({ title: `You can add at most ${MAX_PHOTOS} photos.`, variant: "destructive" });
-      return;
-    }
-    if (files.length > room) {
-      toast({ title: `Only ${room} more photo${room === 1 ? "" : "s"} allowed; extra files were skipped.` });
-    }
-    setPhotosUploading(true);
-    try {
-      const added: string[] = [];
-      for (const file of files.slice(0, room)) {
-        if (!file.type.startsWith("image/")) {
-          toast({ title: `${file.name} is not an image.`, variant: "destructive" });
-          continue;
-        }
-        try {
-          const { url } = await cloudApi.uploadEventImage(file);
-          added.push(url);
-        } catch (err) {
-          toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Try again.", variant: "destructive" });
-        }
-      }
-      if (added.length > 0) setPhotos((prev) => [...prev, ...added].slice(0, MAX_PHOTOS));
-    } finally {
-      setPhotosUploading(false);
-    }
-  };
+  const pageTitle = isEdit ? "Edit event" : "Create event";
 
-  const movePhoto = (from: number, to: number) => {
-    setPhotos((prev) => {
-      if (to < 0 || to >= prev.length) return prev;
-      const next = [...prev];
-      const [it] = next.splice(from, 1);
-      next.splice(to, 0, it);
-      return next;
-    });
-  };
+  if (isEdit && eventQ.isLoading) {
+    return (
+      <AppLayout title={pageTitle}>
+        <EventFormSkeleton />
+      </AppLayout>
+    );
+  }
+  if (isEdit && (eventQ.isError || !eventQ.data)) {
+    return (
+      <AppLayout title={pageTitle}>
+        <div className="mx-auto max-w-2xl p-4 md:p-6">
+          <ErrorState error={eventQ.error} onRetry={() => eventQ.refetch()} retrying={eventQ.isRefetching} />
+        </div>
+      </AppLayout>
+    );
+  }
 
-  const onPickVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (!VIDEO_TYPES.includes(file.type)) {
-      toast({ title: "Unsupported video format", description: "Use MP4, WebM or MOV.", variant: "destructive" });
-      return;
-    }
-    if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
-      toast({ title: `Video is too large (max ${MAX_VIDEO_MB} MB).`, variant: "destructive" });
-      return;
-    }
-    setVideoUploading(true);
-    try {
-      const { url } = await cloudApi.uploadEventImage(file);
-      setVideoUrl(url);
-      toast({ title: "Video uploaded" });
-    } catch (err) {
-      toast({ title: "Upload failed", description: err instanceof Error ? err.message : "Try again.", variant: "destructive" });
-    } finally {
-      setVideoUploading(false);
-    }
-  };
-
-  const setTouchedField = (field: string) => () => setTouched((p) => ({ ...p, [field]: true }));
+  const knownType = EVENT_TYPES.some((t) => t.id === eventType.toLowerCase());
+  const typeOptions = eventType && !knownType ? [...EVENT_TYPES, { id: eventType, label: eventType }] : EVENT_TYPES;
+  const blocked = submitting || mediaBusy;
 
   return (
-    <AppLayout title={isEdit ? "Edit Event" : "Create Event"}>
-      <div className="p-4 md:p-6 space-y-6 md:space-y-8">
-        {/* Header – dashboard style */}
-        <div className="rounded-2xl bg-gradient-primary p-5 md:p-6 text-primary-foreground">
-          <Link to={isEdit ? `/events/${editId}` : "/events"} className="inline-flex items-center gap-1 text-sm opacity-90 hover:opacity-100 mb-3">
-            ← Back
-          </Link>
-          <h1 className="text-xl md:text-2xl font-bold">{isEdit ? "Edit Event" : "Add Event"}</h1>
-          <p className="text-sm opacity-90 mt-1">{isEdit ? "Update the details. RSVPs are kept." : "Create an event and share it with the community."}</p>
-        </div>
+    <AppLayout title={pageTitle}>
+      <div className="mx-auto max-w-2xl space-y-5 p-4 pb-40 md:p-6 md:pb-6">
+        <p className="text-sm text-muted-foreground">
+          {isEdit ? "Update the details. RSVPs are kept." : "Fill in the details and share the event with the community."}
+        </p>
 
-        {/* Event details card */}
-        <Card className="rounded-2xl shadow-card border-0">
-          <CardContent className="p-4 md:p-6">
-            <SectionHeader title="Event details" subtitle="When, where, and what" className="mb-6" />
-
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="event-title">
-                  Event Title <RequiredStar />
-                </Label>
-                <Input
-                  id="event-title"
-                  placeholder="e.g., Annual Gathering 2026"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  onBlur={setTouchedField("title")}
-                  className={errors.title ? "border-destructive" : ""}
-                  maxLength={200}
-                />
-                {errors.title && <p className="text-sm text-destructive">{errors.title}</p>}
-              </div>
-
-              <div className="space-y-2">
-                <Label>Event Type <RequiredStar /></Label>
-                <Select value={eventType} onValueChange={(v) => { setEventType(v); setTouched((p) => ({ ...p, eventType: true })); }}>
-                  <SelectTrigger className={errors.eventType ? "border-destructive" : ""}>
-                    <SelectValue placeholder="Select event type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {eventTypes.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {errors.eventType && <p className="text-sm text-destructive">{errors.eventType}</p>}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="event-date">Date <RequiredStar /></Label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="event-date"
-                      type="date"
-                      min={todayISO()}
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      onBlur={setTouchedField("date")}
-                      className={`pl-10 ${errors.date ? "border-destructive" : ""}`}
-                    />
-                  </div>
-                  {errors.date && <p className="text-sm text-destructive">{errors.date}</p>}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="event-time">Time (optional)</Label>
-                  <div className="relative">
-                    <Clock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="event-time"
-                      type="time"
-                      value={time}
-                      onChange={(e) => setTime(e.target.value)}
-                      onBlur={setTouchedField("time")}
-                      className={`pl-10 ${errors.time ? "border-destructive" : ""}`}
-                    />
-                  </div>
-                  {errors.time && <p className="text-sm text-destructive">{errors.time}</p>}
-                  <p className="text-xs text-muted-foreground">e.g. 10:00 AM – use 24h or pick from clock</p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="event-location">Venue / Location <RequiredStar /></Label>
-                <div className="relative">
-                  <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id="event-location"
-                    placeholder="Enter venue or full address"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    onBlur={setTouchedField("location")}
-                    className={`pl-10 ${errors.location ? "border-destructive" : ""}`}
-                  />
-                </div>
-                {errors.location && <p className="text-sm text-destructive">{errors.location}</p>}
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="event-desc">Description (optional)</Label>
-                <Textarea
-                  id="event-desc"
-                  placeholder="What’s the event about?"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={4}
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Photos card */}
-        <Card className="rounded-2xl shadow-card border-0">
-          <CardContent className="p-4 md:p-6">
-            <SectionHeader
-              title={`Photos (${photos.length} / ${MAX_PHOTOS})`}
-              subtitle="Up to 5 photos. The first photo is the cover."
-              className="mb-4"
+        <Section icon={CalendarDays} title="Basics" subtitle="What and when">
+          <div className="space-y-2">
+            <Label htmlFor="event-title">Title</Label>
+            <Input
+              id="event-title"
+              placeholder="e.g. Annual Gathering 2027"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={touch("title")}
+              maxLength={200}
+              aria-invalid={!!errors.title}
+              aria-describedby={errors.title ? "event-title-err" : undefined}
             />
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {photos.map((url, i) => (
-                <div key={url + i} className="relative rounded-xl overflow-hidden border border-border bg-muted aspect-video">
-                  <img src={url} alt={`Event photo ${i + 1}`} className="h-full w-full object-cover" />
-                  {i === 0 && (
-                    <span className="absolute left-1 top-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">Cover</span>
-                  )}
+            <FieldError id="event-title-err" message={errors.title} />
+          </div>
+
+          <div className="space-y-2">
+            <Label id="event-type-label">Event type</Label>
+            <div id="event-type" role="radiogroup" aria-labelledby="event-type-label" tabIndex={-1} className="flex flex-wrap gap-2">
+              {typeOptions.map((t) => {
+                const selected = eventType.toLowerCase() === t.id.toLowerCase();
+                return (
                   <button
+                    key={t.id}
                     type="button"
-                    aria-label={`Remove photo ${i + 1}`}
-                    className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white hover:bg-black/80"
-                    onClick={() => setPhotos((prev) => prev.filter((_, j) => j !== i))}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                  <div className="absolute bottom-1 left-1 right-1 flex justify-between gap-1">
-                    <div className="flex gap-1">
-                      <button type="button" aria-label="Move left" disabled={i === 0} onClick={() => movePhoto(i, i - 1)} className="rounded bg-black/60 p-1 text-white disabled:opacity-30">
-                        <ArrowLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <button type="button" aria-label="Move right" disabled={i === photos.length - 1} onClick={() => movePhoto(i, i + 1)} className="rounded bg-black/60 p-1 text-white disabled:opacity-30">
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    {i !== 0 && (
-                      <button type="button" aria-label="Set as cover" onClick={() => movePhoto(i, 0)} className="inline-flex items-center gap-1 rounded bg-black/60 px-1.5 py-1 text-[10px] text-white">
-                        <Star className="h-3 w-3" /> Cover
-                      </button>
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      setEventType(t.id);
+                      setTouched((p) => ({ ...p, eventType: true }));
+                    }}
+                    className={cn(
+                      "press inline-flex h-11 items-center rounded-full border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      selected ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card text-foreground"
                     )}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+            <FieldError id="event-type-err" message={errors.eventType} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="event-date">Date</Label>
+              <Input
+                id="event-date"
+                type="date"
+                min={isEdit ? undefined : todayKey()}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                onBlur={touch("date")}
+                aria-invalid={!!errors.date}
+                aria-describedby={errors.date ? "event-date-err" : undefined}
+              />
+              <FieldError id="event-date-err" message={errors.date} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="event-time">Time (optional)</Label>
+              <Input
+                id="event-time"
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                onBlur={touch("time")}
+                aria-invalid={!!errors.time}
+                aria-describedby={errors.time ? "event-time-err" : "event-time-help"}
+              />
+              {errors.time ? <FieldError id="event-time-err" message={errors.time} /> : <p id="event-time-help" className="text-sm text-muted-foreground">Pick the start time.</p>}
+            </div>
+          </div>
+        </Section>
+
+        <Section icon={MapPin} title="Place" subtitle="Where it takes place">
+          <div className="space-y-2">
+            <Label htmlFor="event-location">Venue or address</Label>
+            <Input
+              id="event-location"
+              placeholder="e.g. Community Hall, Main Road"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              onBlur={touch("location")}
+              aria-invalid={!!errors.location}
+              aria-describedby={errors.location ? "event-location-err" : "event-location-help"}
+            />
+            {errors.location ? <FieldError id="event-location-err" message={errors.location} /> : <p id="event-location-help" className="text-sm text-muted-foreground">People can open this in maps, so include the full address.</p>}
+          </div>
+        </Section>
+
+        <Section icon={FileText} title="Details" subtitle="Description and schedule">
+          <div className="space-y-2">
+            <Label htmlFor="event-desc">Description (optional)</Label>
+            <Textarea id="event-desc" placeholder="e.g. Dress code, what to bring, who is invited" value={description} onChange={(e) => setDescription(e.target.value)} rows={5} />
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <p className="text-sm font-medium">Schedule (optional)</p>
+              <p className="text-sm text-muted-foreground">Add time slots so guests know what happens when.</p>
+            </div>
+            {scheduleItems.map((item, index) => (
+              <div key={index} className="space-y-3 rounded-xl border border-border bg-background p-3">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    <Clock className="h-4 w-4 text-primary" aria-hidden /> Item {index + 1}
+                  </span>
+                  <Button type="button" variant="ghost" size="icon" className="press h-11 w-11 text-destructive" aria-label={`Remove schedule item ${index + 1}`} onClick={() => setScheduleItems((prev) => prev.filter((_, i) => i !== index))}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[9rem_1fr]">
+                  <div className="space-y-2">
+                    <Label htmlFor={`sched-time-${index}`}>Time</Label>
+                    <Input id={`sched-time-${index}`} type="time" value={item.time} onChange={(e) => updateSchedule(index, "time", e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor={`sched-act-${index}`}>Activity</Label>
+                    <Input id={`sched-act-${index}`} placeholder="e.g. Welcome and lunch" value={item.activity} onChange={(e) => updateSchedule(index, "activity", e.target.value)} />
                   </div>
                 </div>
-              ))}
-              {photos.length < MAX_PHOTOS && (
-                <label
-                  htmlFor="event-photos-file"
-                  className="flex aspect-video cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-border text-center hover:border-primary/50 transition-colors"
-                >
-                  {photosUploading ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : <ImageIcon className="h-6 w-6 text-muted-foreground" />}
-                  <span className="mt-1 text-xs text-muted-foreground">{photosUploading ? "Uploading…" : "Add photos"}</span>
-                </label>
-              )}
-            </div>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              id="event-photos-file"
-              onChange={onPickPhotos}
-              disabled={photosUploading || photos.length >= MAX_PHOTOS}
-            />
-            <p className="mt-3 text-xs text-muted-foreground">PNG or JPG, up to 15 MB each.</p>
-          </CardContent>
-        </Card>
-
-        {/* Video card */}
-        <Card className="rounded-2xl shadow-card border-0">
-          <CardContent className="p-4 md:p-6">
-            <SectionHeader title="Video (optional)" subtitle={`One video, MP4 / WebM / MOV, up to ${MAX_VIDEO_MB} MB`} className="mb-4" />
-            {videoUrl ? (
-              <div className="space-y-3">
-                <video src={videoUrl} controls preload="metadata" className="w-full max-h-72 rounded-xl bg-black" />
-                <Button type="button" variant="outline" size="sm" onClick={() => setVideoUrl("")}>
-                  Remove video
-                </Button>
-              </div>
-            ) : (
-              <label
-                htmlFor="event-video-file"
-                className="flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed border-border p-6 text-center hover:border-primary/50 transition-colors"
-              >
-                {videoUploading ? <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /> : <VideoIcon className="h-8 w-8 text-muted-foreground" />}
-                <span className="mt-2 text-sm text-muted-foreground">{videoUploading ? "Uploading video, please wait…" : "Click to upload a video"}</span>
-              </label>
-            )}
-            <input
-              type="file"
-              accept="video/mp4,video/webm,video/quicktime"
-              className="hidden"
-              id="event-video-file"
-              onChange={onPickVideo}
-              disabled={videoUploading}
-            />
-          </CardContent>
-        </Card>
-
-        {/* Schedule card */}
-        <Card className="rounded-2xl shadow-card border-0">
-          <CardContent className="p-4 md:p-6">
-            <SectionHeader title="Event schedule" subtitle="Optional – time slots and activities" className="mb-4" />
-            {scheduleItems.map((item, index) => (
-              <div key={index} className="flex gap-2 items-center mb-3">
-                <Input
-                  type="time"
-                  placeholder="Time"
-                  value={item.time}
-                  onChange={(e) => updateSchedule(index, "time", e.target.value)}
-                  className="w-32"
-                />
-                <Input
-                  type="text"
-                  placeholder="Activity"
-                  value={item.activity}
-                  onChange={(e) => updateSchedule(index, "activity", e.target.value)}
-                  className="flex-1"
-                />
-                <Button type="button" variant="ghost" size="icon" onClick={() => removeScheduleRow(index)}>×</Button>
               </div>
             ))}
-            <Button type="button" variant="outline" size="sm" onClick={addScheduleRow} className="gap-1">
-              <Plus className="h-4 w-4" />
-              Add schedule item
+            <Button type="button" variant="outline" className="press h-12 w-full gap-2 sm:w-auto" onClick={() => setScheduleItems((prev) => [...prev, { time: "", activity: "" }])}>
+              <Plus className="h-4 w-4" /> Add schedule item
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </Section>
 
-        {/* Actions */}
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={handleSubmit} disabled={submitting || loadingEvent || photosUploading || videoUploading}>
-            {submitting ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save changes" : "Create Event"}
+        <Section icon={ImageIcon} title="Media" subtitle="Photos and an optional video">
+          <EventMediaEditor photos={photos} setPhotos={setPhotos} videoUrl={videoUrl} setVideoUrl={setVideoUrl} onBusyChange={setMediaBusy} />
+        </Section>
+      </div>
+
+      {/* Sticky action bar, above the mobile nav */}
+      <div
+        className="fixed inset-x-0 z-40 border-t border-border/60 bg-background/95 px-4 py-3 backdrop-blur md:sticky md:bottom-0 md:inset-x-auto md:px-6"
+        style={{ bottom: keyboardInset > 0 ? 0 : "calc(3.75rem + env(safe-area-inset-bottom, 0px))" }}
+      >
+        <div className="mx-auto flex max-w-2xl gap-3">
+          <Button type="button" variant="outline" className="press h-12 flex-1" onClick={handleCancel} disabled={submitting}>
+            Cancel
           </Button>
-          <Button variant="outline" asChild>
-            <Link to={isEdit ? `/events/${editId}` : "/events"}>Cancel</Link>
+          <Button type="button" className="press h-12 flex-[2] gap-2" onClick={handleSubmit} disabled={blocked}>
+            {(submitting || mediaBusy) && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting ? (isEdit ? "Saving" : "Creating") : mediaBusy ? "Uploading" : isEdit ? "Save changes" : "Create event"}
           </Button>
         </div>
       </div>
+      {confirmDialog}
     </AppLayout>
   );
 }

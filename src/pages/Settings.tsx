@@ -1,57 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useLocation } from "react-router-dom";
-import { AppLayout } from "@/components/layout/AppLayout";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import {
-  Settings as SettingsIcon,
-  Bell,
-  Lock,
-  Trash2,
-  HelpCircle,
-  MessageSquare,
-  ChevronRight,
-  Smartphone,
-  Mail,
-  Shield,
-  Calendar,
-  Users,
-  AlertCircle,
+  Bell, Lock, Trash2, HelpCircle, MessageSquare, Smartphone, Mail, Shield,
+  Calendar, Users, AlertCircle, Eye, Phone, Droplets, Heart, FileText, ScrollText,
 } from "lucide-react";
+import { AppLayout } from "@/components/layout/AppLayout";
+import { ErrorState } from "@/components/ui/error-state";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import {
-  authApi,
-  notificationApi,
-  userApi,
-  type PrivacySettings,
-  type ServicePrivacyOverrides,
+  authApi, notificationApi, userApi,
+  type NotificationPreferences, type PrivacySettings, type ProfileVisibility, type ServicePrivacyOverrides,
 } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
 import { LEGAL } from "@/lib/legalConfig";
+import { cn } from "@/lib/utils";
+import {
+  ChangePasswordDialog, DeleteAccountDialog, IconTile, LinkRow, SettingsRowsSkeleton, SettingsSection, SwitchRow,
+} from "@/components/settings/SettingsParts";
 
 const SERVICE_LABELS: Record<keyof ServicePrivacyOverrides, string> = {
   showName: "Show my name",
@@ -62,110 +30,97 @@ const SERVICE_LABELS: Record<keyof ServicePrivacyOverrides, string> = {
   showOnProfile: "Show on my profile",
 };
 
-function ServicePrivacySwitches({
-  service,
-  overrides,
-  onUpdate,
-}: {
-  service: "events" | "community" | "emergency";
-  overrides: ServicePrivacyOverrides;
-  onUpdate: (next: ServicePrivacyOverrides) => void;
-}) {
-  const keys: (keyof ServicePrivacyOverrides)[] =
-    service === "community"
-      ? ["showOnProfile", "showName", "showEmail", "showPhone", "showFamily", "showLocation"]
-      : ["showOnProfile", "showName", "showEmail", "showPhone", "showFamily"];
-  return (
-    <div className="space-y-4">
-      {keys.map((key) => (
-        <div key={key} className="flex items-center justify-between">
-          <Label>{SERVICE_LABELS[key]}</Label>
-          <Switch
-            checked={overrides[key] ?? true}
-            onCheckedChange={(checked) => onUpdate({ ...overrides, [key]: checked })}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
+const SERVICES = [
+  { key: "events", title: "Events", icon: Calendar, hint: "When you appear as an event organiser" },
+  { key: "community", title: "Community wall", icon: Users, hint: "When you appear as a post author" },
+  { key: "emergency", title: "Emergency", icon: AlertCircle, hint: "When you appear as an emergency creator" },
+] as const;
+
+const VISIBILITY: { value: ProfileVisibility; title: string; hint: string }[] = [
+  { value: "PUBLIC", title: "Everyone", hint: "Anyone can see your profile" },
+  { value: "MEMBERS_ONLY", title: "Members only", hint: "Only signed-in Samaj members" },
+  { value: "PRIVATE", title: "Private", hint: "Only you" },
+];
 
 export default function Settings() {
   const { toast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [changing, setChanging] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
 
-  const { data: prefs } = useQuery({
-    queryKey: ["notificationPreferences"],
-    queryFn: notificationApi.getPreferences,
-  });
+  const prefsQ = useQuery({ queryKey: ["notificationPreferences"], queryFn: notificationApi.getPreferences });
+  const privacyQ = useQuery({ queryKey: ["privacy"], queryFn: userApi.getPrivacy });
+  const prefs = prefsQ.data;
+  const privacy = privacyQ.data;
 
-  const { data: privacy } = useQuery({
-    queryKey: ["privacy"],
-    queryFn: userApi.getPrivacy,
-  });
+  // Honour #privacy / #account / #notifications once content is in place.
+  useEffect(() => {
+    const id = location.hash.replace("#", "").toLowerCase();
+    if (!id) return;
+    const t = window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    return () => window.clearTimeout(t);
+  }, [location.hash, prefsQ.isLoading, privacyQ.isLoading]);
 
-  const updatePrivacyMutation = useMutation({
+  const updatePrivacy = useMutation({
     mutationFn: userApi.updatePrivacy,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["privacy"] });
-      toast({ title: "Privacy saved", description: "Your privacy settings have been updated." });
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: ["privacy"] });
+      const previous = queryClient.getQueryData<PrivacySettings>(["privacy"]);
+      if (previous) queryClient.setQueryData(["privacy"], { ...previous, ...body });
+      return { previous };
     },
-    onError: (err) => {
-      toast({
-        title: "Error",
-        description: err instanceof Error ? err.message : "Failed to save privacy",
-        variant: "destructive",
-      });
+    onSuccess: () => toast({ title: "Saved", description: "Your privacy settings are updated." }),
+    onError: (err, _b, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(["privacy"], ctx.previous);
+      toast({ title: "Could not save", description: friendlyErrorText(err), variant: "destructive" });
+    },
+    onSettled: () => {
+      setPendingKey(null);
+      queryClient.invalidateQueries({ queryKey: ["privacy"] });
     },
   });
 
   const updatePrefs = useMutation({
     mutationFn: notificationApi.updatePreferences,
-    onSuccess: () => {
+    onMutate: async (body) => {
+      await queryClient.cancelQueries({ queryKey: ["notificationPreferences"] });
+      const previous = queryClient.getQueryData<NotificationPreferences>(["notificationPreferences"]);
+      queryClient.setQueryData(["notificationPreferences"], { ...previous, ...body });
+      return { previous };
+    },
+    onSuccess: () => toast({ title: "Saved", description: "Notification preferences updated." }),
+    onError: (err, _b, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(["notificationPreferences"], ctx.previous);
+      toast({ title: "Could not save", description: friendlyErrorText(err), variant: "destructive" });
+    },
+    onSettled: () => {
+      setPendingKey(null);
       queryClient.invalidateQueries({ queryKey: ["notificationPreferences"] });
-      toast({ title: "Preferences saved", description: "Notification preferences updated." });
     },
   });
 
-  const handleChangePassword = async () => {
-    if (!currentPassword || !newPassword) {
-      toast({ title: "Error", description: "Fill all fields", variant: "destructive" });
-      return;
-    }
-    if (newPassword.length < 8) {
-      toast({ title: "Error", description: "New password must be at least 8 characters", variant: "destructive" });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      toast({ title: "Error", description: "Passwords do not match", variant: "destructive" });
-      return;
-    }
-    setChanging(true);
-    try {
-      await authApi.changePassword({ currentPassword, newPassword });
-      toast({ title: "Password updated", description: "Your password has been changed successfully." });
-      setChangePasswordOpen(false);
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-    } catch (err) {
-      toast({
-        title: "Error",
-        description: err instanceof Error ? err.message : "Failed to change password",
-        variant: "destructive",
-      });
-    } finally {
-      setChanging(false);
-    }
+  const setPref = (key: "inAppEnabled" | "emailEnabled" | "securityEmailEnabled", value: boolean) => {
+    setPendingKey(key);
+    updatePrefs.mutate({
+      emailEnabled: prefs?.emailEnabled ?? true,
+      inAppEnabled: prefs?.inAppEnabled ?? true,
+      securityEmailEnabled: prefs?.securityEmailEnabled ?? true,
+      ...(prefs?.disabledTypes ? { disabledTypes: prefs.disabledTypes } : {}),
+      [key]: value,
+    });
+  };
+
+  const setPrivacy = (key: string, patch: Partial<PrivacySettings>) => {
+    setPendingKey(key);
+    updatePrivacy.mutate({ ...privacy, ...patch });
   };
 
   const handleDeleteAccount = async () => {
+    setDeleting(true);
     try {
       await authApi.deleteAccount();
       localStorage.removeItem("accessToken");
@@ -174,407 +129,156 @@ export default function Settings() {
       toast({ title: "Account deleted", description: "Your account has been permanently deleted." });
       navigate("/login");
     } catch (err) {
-      toast({
-        title: "Error",
-        description: err instanceof Error ? err.message : "Failed to delete account",
-        variant: "destructive",
-      });
+      toast({ title: "Could not delete account", description: friendlyErrorText(err), variant: "destructive" });
+      setDeleting(false);
     }
   };
 
-  const location = useLocation();
-  const hash = location.hash?.toLowerCase() || "";
-  const defaultTab =
-    hash === "#privacy" ? "privacy" : hash === "#account" ? "account" : "notifications";
+  const visibility = privacy?.profileVisibility ?? "MEMBERS_ONLY";
 
   return (
     <AppLayout title="Settings">
-      <div className="p-4 md:p-6 space-y-6 max-w-4xl mx-auto">
+      <div className="px-4 pt-4 pb-6 md:p-6 space-y-6 max-w-2xl mx-auto">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold flex items-center gap-2">
-            <SettingsIcon className="h-7 w-7 text-primary" />
-            Settings
-          </h1>
-          <p className="text-muted-foreground">Manage your account preferences</p>
+          <h1 className="text-xl md:text-2xl font-bold">Settings</h1>
+          <p className="text-sm text-muted-foreground">Changes save automatically.</p>
         </div>
 
-        <Tabs defaultValue={defaultTab} className="w-full" key={defaultTab}>
-          <TabsList className="w-full md:w-auto grid grid-cols-3 md:flex">
-            <TabsTrigger value="notifications" className="gap-2">
-              <Bell className="h-4 w-4" />
-              <span className="hidden md:inline">Notifications</span>
-            </TabsTrigger>
-            <TabsTrigger value="privacy" className="gap-2">
-              <Shield className="h-4 w-4" />
-              <span className="hidden md:inline">Privacy</span>
-            </TabsTrigger>
-            <TabsTrigger value="account" className="gap-2">
-              <Lock className="h-4 w-4" />
-              <span className="hidden md:inline">Account</span>
-            </TabsTrigger>
-          </TabsList>
+        <SettingsSection id="account" title="Account">
+          <LinkRow icon={Lock} label="Change password" hint="Keep your account secure" onClick={() => setPwOpen(true)} />
+        </SettingsSection>
 
-          {/* Notifications Tab */}
-          <TabsContent value="notifications" className="mt-6 space-y-6">
-            <Card className="border-0 shadow-card">
-              <CardHeader>
-                <CardTitle>Notification Channels</CardTitle>
-                <CardDescription>Choose how you want to receive notifications</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
-                      <Smartphone className="h-5 w-5 text-primary" />
-                    </div>
-                    <div>
-                      <Label>In-App Notifications</Label>
-                      <p className="text-xs text-muted-foreground">Receive notifications in the app</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={prefs?.inAppEnabled ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrefs.mutate({
-                        emailEnabled: prefs?.emailEnabled ?? true,
-                        inAppEnabled: checked,
-                        securityEmailEnabled: prefs?.securityEmailEnabled ?? true,
-                      })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
-                      <Mail className="h-5 w-5 text-primary" />
-                    </div>
-                    <div>
-                      <Label>Email Notifications</Label>
-                      <p className="text-xs text-muted-foreground">Receive updates via email</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={prefs?.emailEnabled ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrefs.mutate({
-                        emailEnabled: checked,
-                        inAppEnabled: prefs?.inAppEnabled ?? true,
-                        securityEmailEnabled: prefs?.securityEmailEnabled ?? true,
-                      })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
-                      <Shield className="h-5 w-5 text-primary" />
-                    </div>
-                    <div>
-                      <Label>Security Emails</Label>
-                      <p className="text-xs text-muted-foreground">Important security-related emails</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={prefs?.securityEmailEnabled ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrefs.mutate({
-                        emailEnabled: prefs?.emailEnabled ?? true,
-                        inAppEnabled: prefs?.inAppEnabled ?? true,
-                        securityEmailEnabled: checked,
-                      })
-                    }
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
+        <SettingsSection id="notifications" title="Notifications" description="Choose how you hear from us">
+          {prefsQ.isLoading ? (
+            <SettingsRowsSkeleton />
+          ) : prefsQ.isError ? (
+            <div className="p-3">
+              <ErrorState compact error={prefsQ.error} onRetry={() => prefsQ.refetch()} retrying={prefsQ.isRefetching} />
+            </div>
+          ) : (
+            <>
+              <SwitchRow icon={Smartphone} label="In-app notifications" hint="Show alerts inside the app"
+                checked={prefs?.inAppEnabled ?? true} pending={pendingKey === "inAppEnabled"}
+                onChange={(v) => setPref("inAppEnabled", v)} />
+              <SwitchRow icon={Mail} label="Email notifications" hint="Receive updates by email"
+                checked={prefs?.emailEnabled ?? true} pending={pendingKey === "emailEnabled"}
+                onChange={(v) => setPref("emailEnabled", v)} />
+              <SwitchRow icon={Shield} label="Security emails" hint="Important account and sign-in emails"
+                checked={prefs?.securityEmailEnabled ?? true} pending={pendingKey === "securityEmailEnabled"}
+                onChange={(v) => setPref("securityEmailEnabled", v)} />
+            </>
+          )}
+        </SettingsSection>
 
-          {/* Privacy Tab */}
-          <TabsContent value="privacy" className="mt-6 space-y-6">
-            <Card className="border-0 shadow-card">
-              <CardHeader>
-                <CardTitle>General</CardTitle>
-                <CardDescription>Who can see your profile and basic info</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label>Profile visibility</Label>
-                  <select
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    value={privacy?.profileVisibility ?? "MEMBERS_ONLY"}
-                    onChange={(e) =>
-                      updatePrivacyMutation.mutate({
-                        ...privacy,
-                        profileVisibility: e.target.value as PrivacySettings["profileVisibility"],
-                      })
-                    }
-                  >
-                    <option value="PUBLIC">Everyone</option>
-                    <option value="MEMBERS_ONLY">Members only</option>
-                    <option value="PRIVATE">Private</option>
-                  </select>
+        <SettingsSection id="privacy" title="Privacy" description="What others see when they view your profile">
+          {privacyQ.isLoading ? (
+            <SettingsRowsSkeleton rows={4} />
+          ) : privacyQ.isError ? (
+            <div className="p-3">
+              <ErrorState compact error={privacyQ.error} onRetry={() => privacyQ.refetch()} retrying={privacyQ.isRefetching} />
+            </div>
+          ) : (
+            <>
+              <div className="px-4 py-3 space-y-3">
+                <div className="flex items-center gap-3">
+                  <IconTile icon={Eye} />
+                  <p className="font-medium" id="vis-label">Who can see your profile</p>
                 </div>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label>Show email on profile</Label>
-                    <p className="text-xs text-muted-foreground">When others view your profile</p>
-                  </div>
-                  <Switch
-                    checked={privacy?.showEmail ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrivacyMutation.mutate({ ...privacy, showEmail: checked })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label>Show phone on profile</Label>
-                    <p className="text-xs text-muted-foreground">When others view your profile</p>
-                  </div>
-                  <Switch
-                    checked={privacy?.showPhone ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrivacyMutation.mutate({ ...privacy, showPhone: checked })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label>Show blood group</Label>
-                    <p className="text-xs text-muted-foreground">When others view your profile</p>
-                  </div>
-                  <Switch
-                    checked={privacy?.showBloodGroup ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrivacyMutation.mutate({ ...privacy, showBloodGroup: checked })
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label>Show family members</Label>
-                    <p className="text-xs text-muted-foreground">When others view your profile</p>
-                  </div>
-                  <Switch
-                    checked={privacy?.showFamilyMembers ?? true}
-                    onCheckedChange={(checked) =>
-                      updatePrivacyMutation.mutate({ ...privacy, showFamilyMembers: checked })
-                    }
-                  />
-                </div>
-              </CardContent>
-            </Card>
-
-            {(["events", "community", "emergency"] as const).map((service) => (
-              <Card key={service} className="border-0 shadow-card">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    {service === "events" && <Calendar className="h-5 w-5" />}
-                    {service === "community" && <Users className="h-5 w-5" />}
-                    {service === "emergency" && <AlertCircle className="h-5 w-5" />}
-                    {service.charAt(0).toUpperCase() + service.slice(1)}
-                  </CardTitle>
-                  <CardDescription>
-                    What others see when you appear in {service} (e.g. event organizer, post author, emergency creator)
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <ServicePrivacySwitches
-                    service={service}
-                    overrides={privacy?.servicePrivacy?.[service] ?? {}}
-                    onUpdate={(next) => {
-                      const current = privacy?.servicePrivacy ?? {};
-                      updatePrivacyMutation.mutate({
-                        ...privacy,
-                        servicePrivacy: { ...current, [service]: next },
-                      });
-                    }}
-                  />
-                </CardContent>
-              </Card>
-            ))}
-          </TabsContent>
-
-          {/* Account Tab */}
-          <TabsContent value="account" className="mt-6 space-y-6">
-            <Card className="border-0 shadow-card">
-              <CardHeader>
-                <CardTitle>Security</CardTitle>
-                <CardDescription>Manage your password and account security</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Dialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen}>
-                  <DialogTrigger asChild>
-                    <Button variant="outline" className="w-full justify-between">
-                      <span className="flex items-center gap-2">
-                        <Lock className="h-4 w-4" />
-                        Change Password
-                      </span>
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Change Password</DialogTitle>
-                      <DialogDescription>
-                        Enter your current password and a new password
-                      </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="current-password">Current Password</Label>
-                        <Input
-                          id="current-password"
-                          type="password"
-                          placeholder="••••••••"
-                          value={currentPassword}
-                          onChange={(e) => setCurrentPassword(e.target.value)}
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="new-password">New Password</Label>
-                        <Input
-                          id="new-password"
-                          type="password"
-                          placeholder="••••••••"
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="confirm-password">Confirm New Password</Label>
-                        <Input
-                          id="confirm-password"
-                          type="password"
-                          placeholder="••••••••"
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <DialogFooter>
-                      <Button variant="outline" onClick={() => setChangePasswordOpen(false)} disabled={changing}>
-                        Cancel
-                      </Button>
-                      <Button onClick={handleChangePassword} disabled={changing}>
-                        {changing ? "Updating..." : "Update Password"}
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-              </CardContent>
-            </Card>
-
-            <Card className="border-0 shadow-card">
-              <CardHeader>
-                <CardTitle>Support</CardTitle>
-                <CardDescription>Get help and contact us</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <Button
-                  variant="outline"
-                  className="w-full justify-between"
-                  onClick={() => navigate("/help")}
-                >
-                  <span className="flex items-center gap-2">
-                    <HelpCircle className="h-4 w-4" />
-                    Help Center
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between"
-                  onClick={() => {
-                    window.location.href = `mailto:${LEGAL.support.email}`;
-                  }}
-                >
-                  <span className="flex items-center gap-2">
-                    <MessageSquare className="h-4 w-4" />
-                    Contact Support
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between"
-                  onClick={() => navigate("/privacy")}
-                >
-                  <span className="flex items-center gap-2">
-                    <Shield className="h-4 w-4" />
-                    Privacy Policy
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between"
-                  onClick={() => navigate("/terms")}
-                >
-                  <span className="flex items-center gap-2">
-                    <Lock className="h-4 w-4" />
-                    Terms of Service
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-between"
-                  onClick={() => navigate("/child-safety")}
-                >
-                  <span className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4" />
-                    Child Safety Standards
-                  </span>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card className="border-0 shadow-card border-destructive/20">
-              <CardHeader>
-                <CardTitle className="text-destructive">Danger Zone</CardTitle>
-                <CardDescription>Permanently delete your account</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="destructive" className="w-full justify-between">
-                      <span className="flex items-center gap-2">
-                        <Trash2 className="h-4 w-4" />
-                        Delete Account
-                      </span>
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This action cannot be undone. This will permanently delete your account and
-                        remove or anonymise your personal data from our servers within 30 days, as
-                        described in our Privacy Policy. Shared community posts may be anonymised
-                        rather than removed.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction
-                        className="bg-destructive hover:bg-destructive/90"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          handleDeleteAccount();
-                        }}
+                <div role="radiogroup" aria-labelledby="vis-label" className="grid gap-2">
+                  {VISIBILITY.map((o) => {
+                    const on = visibility === o.value;
+                    return (
+                      <button
+                        key={o.value} type="button" role="radio" aria-checked={on}
+                        disabled={updatePrivacy.isPending}
+                        onClick={() => !on && setPrivacy("vis", { profileVisibility: o.value })}
+                        className={cn(
+                          "press tap-target flex items-center gap-3 rounded-xl border-[1.5px] px-3 py-3 text-left min-h-[56px] transition-colors",
+                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          on ? "border-primary bg-primary/5" : "border-border bg-card"
+                        )}
                       >
-                        Delete Account
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
+                        <span className={cn("h-5 w-5 shrink-0 rounded-full border-2 flex items-center justify-center", on ? "border-primary" : "border-muted-foreground/50")}>
+                          {on && <span className="h-2.5 w-2.5 rounded-full bg-primary" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block font-medium leading-tight">{o.title}</span>
+                          <span className="block text-sm text-muted-foreground leading-tight mt-0.5">{o.hint}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <SwitchRow icon={Mail} label="Show email" hint="On your profile"
+                checked={privacy?.showEmail ?? true} pending={pendingKey === "showEmail"}
+                onChange={(v) => setPrivacy("showEmail", { showEmail: v })} />
+              <SwitchRow icon={Phone} label="Show phone" hint="On your profile"
+                checked={privacy?.showPhone ?? true} pending={pendingKey === "showPhone"}
+                onChange={(v) => setPrivacy("showPhone", { showPhone: v })} />
+              <SwitchRow icon={Droplets} label="Show blood group" hint="On your profile"
+                checked={privacy?.showBloodGroup ?? true} pending={pendingKey === "showBloodGroup"}
+                onChange={(v) => setPrivacy("showBloodGroup", { showBloodGroup: v })} />
+              <SwitchRow icon={Heart} label="Show family members" hint="On your profile"
+                checked={privacy?.showFamilyMembers ?? true} pending={pendingKey === "showFamilyMembers"}
+                onChange={(v) => setPrivacy("showFamilyMembers", { showFamilyMembers: v })} />
+            </>
+          )}
+        </SettingsSection>
+
+        {!privacyQ.isLoading && !privacyQ.isError &&
+          SERVICES.map((svc) => {
+            const keys: (keyof ServicePrivacyOverrides)[] =
+              svc.key === "community"
+                ? ["showOnProfile", "showName", "showEmail", "showPhone", "showFamily", "showLocation"]
+                : ["showOnProfile", "showName", "showEmail", "showPhone", "showFamily"];
+            const overrides = privacy?.servicePrivacy?.[svc.key] ?? {};
+            return (
+              <SettingsSection key={svc.key} title={`Privacy in ${svc.title}`} description={svc.hint}>
+                {keys.map((k) => (
+                  <SwitchRow
+                    key={k}
+                    icon={k === "showOnProfile" ? svc.icon : undefined}
+                    label={SERVICE_LABELS[k]}
+                    checked={overrides[k] ?? true}
+                    pending={pendingKey === `${svc.key}.${k}`}
+                    onChange={(v) =>
+                      setPrivacy(`${svc.key}.${k}`, {
+                        servicePrivacy: { ...(privacy?.servicePrivacy ?? {}), [svc.key]: { ...overrides, [k]: v } },
+                      })
+                    }
+                  />
+                ))}
+              </SettingsSection>
+            );
+          })}
+
+        <SettingsSection id="support" title="Support and legal">
+          <LinkRow icon={HelpCircle} label="Help Center" to="/help" />
+          <LinkRow icon={MessageSquare} label="Contact support" hint="Opens your email app" href={`mailto:${LEGAL.support.email}`} />
+          <LinkRow icon={FileText} label="Privacy Policy" to="/privacy" />
+          <LinkRow icon={ScrollText} label="Terms of Service" to="/terms" />
+          <LinkRow icon={Shield} label="Child Safety Standards" to="/child-safety" />
+        </SettingsSection>
+
+        <SettingsSection id="danger" title="Danger zone" description="These actions cannot be undone" danger>
+          <div className="p-4 space-y-3">
+            <div>
+              <Label className="text-base font-medium">Delete account</Label>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                Permanently removes your account and personal data.
+              </p>
+            </div>
+            <Button variant="destructive" className="press w-full h-12" onClick={() => setDeleteOpen(true)}>
+              <Trash2 className="h-5 w-5 mr-2" aria-hidden="true" />
+              Delete my account
+            </Button>
+          </div>
+        </SettingsSection>
       </div>
+
+      <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+      <DeleteAccountDialog open={deleteOpen} onOpenChange={setDeleteOpen} onConfirm={handleDeleteAccount} deleting={deleting} />
     </AppLayout>
   );
 }

@@ -19,18 +19,18 @@ interface EmptyStateProps {
 }
 
 const defaultIcons: Record<string, ReactNode> = {
-  search: <Search className="h-12 w-12 text-muted-foreground" />,
-  users: <Users className="h-12 w-12 text-muted-foreground" />,
-  calendar: <Calendar className="h-12 w-12 text-muted-foreground" />,
-  file: <FileText className="h-12 w-12 text-muted-foreground" />,
-  image: <Image className="h-12 w-12 text-muted-foreground" />,
-  message: <MessageSquare className="h-12 w-12 text-muted-foreground" />,
-  heart: <Heart className="h-12 w-12 text-muted-foreground" />,
-  alert: <AlertCircle className="h-12 w-12 text-muted-foreground" />,
-  inbox: <Inbox className="h-12 w-12 text-muted-foreground" />,
-  folder: <FolderOpen className="h-12 w-12 text-muted-foreground" />,
-  news: <Newspaper className="h-12 w-12 text-muted-foreground" />,
-  bell: <Bell className="h-12 w-12 text-muted-foreground" />,
+  search: <Search className="h-8 w-8 text-primary" />,
+  users: <Users className="h-8 w-8 text-primary" />,
+  calendar: <Calendar className="h-8 w-8 text-primary" />,
+  file: <FileText className="h-8 w-8 text-primary" />,
+  image: <Image className="h-8 w-8 text-primary" />,
+  message: <MessageSquare className="h-8 w-8 text-primary" />,
+  heart: <Heart className="h-8 w-8 text-primary" />,
+  alert: <AlertCircle className="h-8 w-8 text-primary" />,
+  inbox: <Inbox className="h-8 w-8 text-primary" />,
+  folder: <FolderOpen className="h-8 w-8 text-primary" />,
+  news: <Newspaper className="h-8 w-8 text-primary" />,
+  bell: <Bell className="h-8 w-8 text-primary" />,
 };
 
 export function EmptyState({ 
@@ -43,21 +43,23 @@ export function EmptyState({
   const iconElement = typeof icon === "string" ? defaultIcons[icon] : icon;
 
   return (
-    <div className={cn(
-      "flex flex-col items-center justify-center py-12 px-4 text-center",
-      className
-    )}>
-      <div className="mb-4 p-4 rounded-full bg-muted/50">
+    <div
+      className={cn(
+        "flex flex-col items-center justify-center py-14 px-6 text-center rise-in",
+        className
+      )}
+    >
+      <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-primary/10 ring-1 ring-primary/10">
         {iconElement || defaultIcons.inbox}
       </div>
-      <h3 className="text-lg font-semibold mb-2">{title}</h3>
+      <h3 className="text-lg font-semibold text-foreground mb-1.5">{title}</h3>
       {description && (
-        <p className="text-sm text-muted-foreground max-w-md mb-6">
+        <p className="text-sm text-muted-foreground max-w-xs leading-relaxed">
           {description}
         </p>
       )}
       {action && (
-        <Button onClick={action.onClick} size="sm">
+        <Button onClick={action.onClick} className="press mt-6 min-h-[44px] px-6">
           {action.label}
         </Button>
       )}

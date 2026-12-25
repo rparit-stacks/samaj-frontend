@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "react-router-dom";
+import { Pin } from "lucide-react";
 import { OptimizedImage } from "./optimized-image";
 
 interface NewsCardProps {
@@ -38,13 +39,14 @@ export function NewsCard({
     return (
       <Link 
         to={`/news/${id}`}
-        className="flex items-start gap-3 p-3 rounded-xl bg-card hover:bg-muted/50 transition-colors"
+        className="press-sm flex items-start gap-3 p-3 rounded-2xl bg-card border border-border/60 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {image && (
-          <OptimizedImage 
-            src={image} 
+          <OptimizedImage
+            src={image}
             alt={title}
-            className="w-16 h-16 rounded-lg object-cover flex-shrink-0"
+            containerClassName="h-16 w-16 shrink-0 rounded-xl"
+            className="h-16 w-16 object-cover"
             showSkeleton={true}
           />
         )}
@@ -57,7 +59,7 @@ export function NewsCard({
               <Badge className="bg-secondary text-secondary-foreground text-xs">NEW</Badge>
             )}
           </div>
-          <h3 className="font-medium text-sm line-clamp-2">{title}</h3>
+          <h3 className="font-semibold text-sm leading-snug line-clamp-2">{title}</h3>
           <p className="text-xs text-muted-foreground mt-1">{date}</p>
         </div>
       </Link>
@@ -68,14 +70,15 @@ export function NewsCard({
     return (
       <Link 
         to={`/news/${id}`}
-        className="group block rounded-2xl overflow-hidden bg-card shadow-card hover:shadow-card-hover transition-all duration-300"
+        className="group press-sm block rounded-2xl overflow-hidden bg-card border border-border/60 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {image && (
-          <div className="aspect-video overflow-hidden">
-            <OptimizedImage 
-              src={image} 
+          <div className="aspect-video overflow-hidden bg-muted">
+            <OptimizedImage
+              src={image}
               alt={title}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+              containerClassName="h-full w-full"
+              className="h-full w-full object-cover"
               showSkeleton={true}
             />
           </div>
@@ -83,7 +86,7 @@ export function NewsCard({
         <div className="p-4 md:p-5">
           <div className="flex items-center gap-2 mb-2">
             {isPinned && (
-              <Badge className="bg-primary text-primary-foreground text-xs">📌 Pinned</Badge>
+              <Badge className="gap-1 bg-primary text-primary-foreground text-xs"><Pin className="h-3 w-3" aria-hidden />Pinned</Badge>
             )}
             <Badge variant="outline" className={cn("text-xs", categoryColors[category.toLowerCase()] || "")}>
               {category}
@@ -92,7 +95,7 @@ export function NewsCard({
               <Badge className="bg-secondary text-secondary-foreground text-xs">NEW</Badge>
             )}
           </div>
-          <h3 className="font-semibold text-lg line-clamp-2 group-hover:text-primary transition-colors">{title}</h3>
+          <h3 className="font-semibold text-lg line-clamp-2">{title}</h3>
           <p className="text-sm text-muted-foreground mt-2 line-clamp-2">{summary}</p>
           <p className="text-xs text-muted-foreground mt-3">{date}</p>
         </div>
@@ -103,20 +106,21 @@ export function NewsCard({
   return (
     <Link 
       to={`/news/${id}`}
-      className="group flex gap-4 p-4 rounded-2xl bg-card shadow-card hover:shadow-card-hover transition-all duration-300"
+      className="group press-sm flex gap-3 md:gap-4 p-3 md:p-4 rounded-2xl bg-card border border-border/60 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {image && (
-        <OptimizedImage 
-          src={image} 
+        <OptimizedImage
+          src={image}
           alt={title}
-          className="w-24 h-24 md:w-32 md:h-32 rounded-xl object-cover flex-shrink-0 group-hover:scale-105 transition-transform duration-300"
+          containerClassName="h-24 w-24 md:h-32 md:w-32 shrink-0 rounded-xl"
+          className="h-24 w-24 md:h-32 md:w-32 object-cover"
           showSkeleton={true}
         />
       )}
       <div className="flex-1 min-w-0 flex flex-col">
         <div className="flex items-center gap-2 flex-wrap mb-2">
           {isPinned && (
-            <Badge className="bg-primary text-primary-foreground text-xs">📌 Pinned</Badge>
+            <Badge className="gap-1 bg-primary text-primary-foreground text-xs"><Pin className="h-3 w-3" aria-hidden />Pinned</Badge>
           )}
           <Badge variant="outline" className={cn("text-xs", categoryColors[category.toLowerCase()] || "")}>
             {category}
@@ -125,7 +129,7 @@ export function NewsCard({
             <Badge className="bg-secondary text-secondary-foreground text-xs">NEW</Badge>
           )}
         </div>
-        <h3 className="font-semibold line-clamp-2 group-hover:text-primary transition-colors">{title}</h3>
+        <h3 className="font-semibold leading-snug line-clamp-2">{title}</h3>
         <p className="text-sm text-muted-foreground mt-1 line-clamp-2 flex-1">{summary}</p>
         <p className="text-xs text-muted-foreground mt-2">{date}</p>
       </div>

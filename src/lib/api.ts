@@ -840,6 +840,11 @@ export interface CloudUploadResponse {
   provider: string;
 }
 
+/** Read-only context for helpers that need their own transport (e.g. XHR upload progress in lib/uploadWithProgress.ts). */
+export function getUploadTransportContext(): { apiBase: string; authHeader: Record<string, string> } {
+  return { apiBase: API_BASE, authHeader: getAuthHeader() };
+}
+
 async function uploadFile(path: string, file: File): Promise<CloudUploadResponse> {
   const url = `${API_BASE}${path}`;
   const formData = new FormData();
@@ -1967,6 +1972,15 @@ export interface CommunityComment {
   authorUserId: string;
   content: string;
   createdAt: string;
+  /** Added by the API (older servers omit these): fall back to "Member". */
+  authorName?: string | null;
+  authorAvatarUrl?: string | null;
+}
+
+/** Feed page: Paginated plus keyset-cursor info (older servers omit the extra fields). */
+export interface CommunityFeedPage extends Paginated<CommunityPost> {
+  nextCursor?: string | null;
+  hasMore?: boolean;
 }
 
 export interface CreateCommunityPostBody {
@@ -1988,15 +2002,17 @@ export const communityApi = {
   /** Single post — backs shared/deep-linked /posts/:id URLs. */
   getById: (postId: number) => api<CommunityPost>(`/api/v1/community/posts/${postId}`),
 
-  list: (params?: { page?: number; size?: number; tag?: string; authorId?: string; savedOnly?: boolean }) => {
+  list: (params?: { page?: number; size?: number; cursor?: string; tag?: string; authorId?: string; savedOnly?: boolean }) => {
     const query = new URLSearchParams();
     if (params?.page != null) query.set("page", String(params.page));
+    // cursor="" asks for the first keyset page; a cursor string continues from there.
+    if (params?.cursor != null) query.set("cursor", params.cursor);
     if (params?.size != null) query.set("size", String(params.size));
     if (params?.tag) query.set("tag", params.tag);
     if (params?.authorId) query.set("authorId", params.authorId);
     if (params?.savedOnly) query.set("savedOnly", "true");
     const qs = query.toString();
-    return api<Paginated<CommunityPost>>(`/api/v1/community/posts${qs ? `?${qs}` : ""}`);
+    return api<CommunityFeedPage>(`/api/v1/community/posts${qs ? `?${qs}` : ""}`);
   },
   create: (body: CreateCommunityPostBody) =>
     api<CommunityPost>("/api/v1/community/posts", {
@@ -2010,10 +2026,11 @@ export const communityApi = {
     }),
   remove: (id: number) =>
     api<void>(`/api/v1/community/posts/${id}`, { method: "DELETE" }),
-  toggleLike: (id: number) =>
-    api<CommunityPost>(`/api/v1/community/posts/${id}/like`, { method: "POST" }),
-  toggleSave: (id: number) =>
-    api<CommunityPost>(`/api/v1/community/posts/${id}/save`, { method: "POST" }),
+  /** Pass `liked` to set the state idempotently (safe on double tap); omit to toggle. */
+  toggleLike: (id: number, liked?: boolean) =>
+    api<CommunityPost>(`/api/v1/community/posts/${id}/like${liked == null ? "" : `?liked=${liked}`}`, { method: "POST" }),
+  toggleSave: (id: number, saved?: boolean) =>
+    api<CommunityPost>(`/api/v1/community/posts/${id}/save${saved == null ? "" : `?saved=${saved}`}`, { method: "POST" }),
   trackView: (id: number) =>
     api<void>(`/api/v1/community/posts/${id}/view`, { method: "POST" }),
   trackShare: (id: number) =>
@@ -2023,6 +2040,8 @@ export const communityApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  deleteComment: (postId: number, commentId: number) =>
+    api<void>(`/api/v1/community/posts/${postId}/comments/${commentId}`, { method: "DELETE" }),
   listComments: (postId: number, params?: { page?: number; size?: number }) => {
     const query = new URLSearchParams();
     if (params?.page != null) query.set("page", String(params.page));

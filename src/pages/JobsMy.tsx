@@ -1,125 +1,183 @@
-import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Building2, CalendarClock, Eye, ExternalLink, Loader2, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { jobApi, type JobSummaryDto } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Briefcase,
-  ChevronRight,
-  Clock,
-  Plus,
-  Building2,
-  MapPin,
-} from "lucide-react";
-import { jobDeadlineLabel, jobSalaryLabel, jobTypeBadgeClass, jobTypeLabel } from "@/lib/jobConstants";
-import { APP_PAGE_CONTAINER } from "@/lib/pageLayout";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { friendlyErrorText } from "@/lib/errors";
+import { jobDeadlineLabel, jobSalaryLabel, jobTypeLabel } from "@/lib/jobConstants";
+import { ManageListSkeleton, ManageStatusChip, deriveManageStatus, formatManageDate } from "@/components/jobs/manage-status";
+import { cn } from "@/lib/utils";
 
-function statusBadge(status: JobSummaryDto["status"]) {
-  switch (status) {
-    case "APPROVED":
-      return "bg-emerald-100 text-emerald-800";
-    case "REJECTED":
-      return "bg-red-100 text-red-800";
-    default:
-      return "bg-amber-100 text-amber-800";
-  }
-}
-
-function Row({ job }: { job: JobSummaryDto }) {
-  const dl = jobDeadlineLabel(job.deadline);
+function JobCard({
+  job,
+  index,
+  deleting,
+  onDelete,
+}: {
+  job: JobSummaryDto;
+  index: number;
+  deleting: boolean;
+  onDelete: (job: JobSummaryDto) => void;
+}) {
+  const status = deriveManageStatus(job.status, job.deadline);
   const salary = jobSalaryLabel(job.salaryMin, job.salaryMax);
+  const dl = status === "APPROVED" ? jobDeadlineLabel(job.deadline) : null;
+  const posted = formatManageDate(job.createdAt);
+  const canEdit = job.status !== "APPROVED";
+  const meta = [job.jobType ? jobTypeLabel(job.jobType) : null, salary].filter(Boolean) as string[];
 
   return (
-    <Link
-      to={`/jobs/my/${job.id}`}
-      className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-card p-4 hover:bg-muted/30 transition-colors"
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${statusBadge(job.status)}`}>
-            {job.status}
-          </span>
-          <h3 className="font-semibold text-base mt-1.5 leading-snug line-clamp-2">{job.title}</h3>
-          <p className="text-sm text-muted-foreground flex items-center gap-1.5 mt-0.5">
-            <Building2 className="h-3.5 w-3.5 flex-shrink-0" />
-            {job.company}
-          </p>
+    <li className="rise-in" style={{ "--i": index } as React.CSSProperties}>
+      <div className="overflow-hidden rounded-2xl border border-border/60 bg-card shadow-card">
+        <Link
+          to={`/jobs/my/${job.id}`}
+          className="press-sm block space-y-3 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <Building2 className="h-6 w-6" aria-hidden />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="line-clamp-2 text-base font-semibold leading-snug">{job.title}</h2>
+              <p className="mt-0.5 truncate text-sm text-muted-foreground">{job.company}</p>
+            </div>
+            <ManageStatusChip status={status} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+            {job.location && (
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin className="h-4 w-4" aria-hidden /> {job.location}
+              </span>
+            )}
+            {meta.length > 0 && <span>{meta.join(" · ")}</span>}
+            {dl && <span className={cn("inline-flex items-center gap-1.5", dl.urgent && "font-medium text-destructive")}>
+              <CalendarClock className="h-4 w-4" aria-hidden /> {dl.text}
+            </span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {posted && <span>Posted {posted}</span>}
+            {job.status === "APPROVED" && typeof job.viewCount === "number" && (
+              <span className="inline-flex items-center gap-1.5 tabular-nums">
+                <Eye className="h-4 w-4" aria-hidden /> {job.viewCount} {job.viewCount === 1 ? "view" : "views"}
+              </span>
+            )}
+          </div>
+        </Link>
+        <div className="flex gap-2 border-t border-border/60 p-3">
+          {canEdit ? (
+            <Button asChild variant="outline" className="press h-11 flex-1 gap-1.5">
+              <Link to={`/jobs/my/${job.id}/edit`}>
+                <Pencil className="h-4 w-4" aria-hidden /> Edit
+              </Link>
+            </Button>
+          ) : (
+            <Button asChild variant="outline" className="press h-11 flex-1 gap-1.5">
+              <Link to={`/jobs/${job.id}`}>
+                <ExternalLink className="h-4 w-4" aria-hidden /> View live
+              </Link>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="press h-11 flex-1 gap-1.5 border-destructive/30 text-destructive"
+            onClick={() => onDelete(job)}
+            disabled={deleting}
+            aria-label={`Delete ${job.title}`}
+          >
+            {deleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+            Delete
+          </Button>
         </div>
-        <ChevronRight className="h-4 w-4 text-muted-foreground/40 flex-shrink-0 mt-1" />
       </div>
-      <div className="flex flex-wrap gap-2 text-xs">
-        {job.location && (
-          <span className="flex items-center gap-1 text-muted-foreground">
-            <MapPin className="h-3 w-3" /> {job.location}
-          </span>
-        )}
-        {job.jobType && (
-          <span className={`font-medium px-2 py-0.5 rounded-full ${jobTypeBadgeClass(job.jobType)}`}>
-            {jobTypeLabel(job.jobType)}
-          </span>
-        )}
-        {salary && <span className="text-emerald-800 font-medium">{salary}</span>}
-        {dl && (
-          <span className={`flex items-center gap-1 ${dl.urgent ? "text-red-600" : "text-muted-foreground"}`}>
-            <Clock className="h-3 w-3" /> {dl.text}
-          </span>
-        )}
-      </div>
-    </Link>
+    </li>
   );
 }
 
 export default function JobsMy() {
-  const { data, isLoading } = useQuery({
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { confirm, confirmDialog } = useConfirm();
+
+  const q = useQuery({
     queryKey: ["jobs", "my", "list"],
     queryFn: () => jobApi.listMine({ page: 0, size: 50 }),
   });
 
-  const rows = data?.content ?? [];
+  const del = useMutation({
+    mutationFn: (id: string) => jobApi.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      toast({ title: "Listing removed" });
+    },
+    onError: (e) => toast({ title: "Could not delete", description: friendlyErrorText(e), variant: "destructive" }),
+  });
+
+  const onDelete = async (job: JobSummaryDto) => {
+    const ok = await confirm({
+      title: "Delete this listing?",
+      description: `"${job.title}" will be removed. This cannot be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (ok) del.mutate(job.id);
+  };
+
+  const rows = q.data?.content ?? [];
 
   return (
-    <AppLayout title="My job posts">
-      <div className={`${APP_PAGE_CONTAINER} space-y-4`}>
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">My submissions</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">Track review status and update drafts</p>
-          </div>
-          <Button asChild size="sm" className="rounded-xl gap-1.5 flex-shrink-0">
-            <Link to="/jobs/submit">
-              <Plus className="h-4 w-4" /> New
-            </Link>
-          </Button>
-        </div>
-
-        <Button variant="ghost" size="sm" className="text-muted-foreground -ml-2 h-8 w-fit" asChild>
-          <Link to="/jobs">← Job board</Link>
+    <AppLayout
+      title="My job posts"
+      pullToRefresh={async () => {
+        await q.refetch();
+      }}
+      headerActions={
+        <Button asChild size="icon" variant="ghost" className="press h-11 w-11">
+          <Link to="/jobs/submit" aria-label="Post a job">
+            <Plus className="h-5 w-5" />
+          </Link>
         </Button>
-
-        {isLoading ? (
-          <div className="space-y-3">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-28 rounded-2xl" />
-            ))}
-          </div>
+      }
+    >
+      <div className="mx-auto w-full max-w-2xl space-y-5 p-4 pb-24 md:p-6">
+        {q.isLoading ? (
+          <ManageListSkeleton />
+        ) : q.isError ? (
+          <ErrorState error={q.error} onRetry={() => q.refetch()} retrying={q.isRefetching} />
         ) : rows.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border/80 p-10 text-center">
-            <Briefcase className="h-10 w-10 mx-auto text-muted-foreground/30 mb-3" />
-            <p className="font-medium">No job posts yet</p>
-            <p className="text-sm text-muted-foreground mt-1">Share an opening with the community.</p>
-            <Button asChild className="mt-4 rounded-xl">
-              <Link to="/jobs/submit">Post a job</Link>
-            </Button>
-          </div>
+          <EmptyState
+            icon="file"
+            title="No job posts yet"
+            description="Share an opening with the community. Every listing is reviewed by an admin before it goes live."
+            action={{ label: "Post a job", onClick: () => navigate("/jobs/submit") }}
+          />
         ) : (
-          <div className="flex flex-col gap-3">
-            {rows.map((j) => (
-              <Row key={j.id} job={j} />
-            ))}
-          </div>
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">
+                {rows.length} {rows.length === 1 ? "listing" : "listings"}
+              </p>
+              <Button asChild className="press h-11 gap-1.5">
+                <Link to="/jobs/submit">
+                  <Plus className="h-4 w-4" aria-hidden /> Post a job
+                </Link>
+              </Button>
+            </div>
+            <ul className="space-y-4">
+              {rows.map((j, i) => (
+                <JobCard key={j.id} job={j} index={Math.min(i, 8)} deleting={del.isPending && del.variables === j.id} onDelete={onDelete} />
+              ))}
+            </ul>
+          </>
         )}
       </div>
+      {confirmDialog}
     </AppLayout>
   );
 }

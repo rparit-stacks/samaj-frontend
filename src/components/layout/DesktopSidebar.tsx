@@ -2,7 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { 
   Home, Newspaper, Users, Calendar, AlertTriangle, LayoutGrid,
   MessageSquare, MessageCircle, Image, FileText, Lightbulb, Heart, 
-  GraduationCap, Settings, Info, ChevronLeft, ChevronRight
+  GraduationCap, Settings, Info, ChevronLeft, ChevronRight, type LucideIcon
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,13 @@ import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BrandLogo } from "@/components/BrandLogo";
 
-const navItems = [
+const navItems: { to: string; icon: LucideIcon; label: string; badge?: number }[] = [
   { to: "/", icon: Home, label: "Home" },
   { to: "/services", icon: LayoutGrid, label: "Services" },
   { to: "/news", icon: Newspaper, label: "News" },
   { to: "/directory", icon: Users, label: "Directory" },
   { to: "/events", icon: Calendar, label: "Events" },
-  { to: "/emergency", icon: AlertTriangle, label: "Emergency", badge: 2 },
+  { to: "/emergency", icon: AlertTriangle, label: "Emergency" },
   { to: "/chat", icon: MessageCircle, label: "Chat" },
   { to: "/feeds", icon: MessageSquare, label: "Community" },
   { to: "/gallery", icon: Image, label: "Gallery" },
@@ -46,8 +46,10 @@ export function DesktopSidebar({ collapsed, onToggle }: DesktopSidebarProps) {
     const content = (
       <Link
         to={item.to}
+        aria-label={collapsed ? item.label : undefined}
+        aria-current={isActive ? "page" : undefined}
         className={cn(
-          "flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group",
+          "press flex min-h-[44px] items-center gap-3 px-3 py-2.5 rounded-xl transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
           collapsed ? "justify-center" : "",
           isActive 
             ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-md" 
@@ -55,9 +57,8 @@ export function DesktopSidebar({ collapsed, onToggle }: DesktopSidebarProps) {
         )}
       >
         <item.icon className={cn(
-          "h-5 w-5 flex-shrink-0 transition-transform duration-200",
-          !isActive && "group-hover:scale-110"
-        )} />
+          "h-5 w-5 flex-shrink-0"
+        )} aria-hidden />
         {!collapsed && (
           <>
             <span className="font-medium flex-1">{item.label}</span>
@@ -129,8 +130,9 @@ export function DesktopSidebar({ collapsed, onToggle }: DesktopSidebarProps) {
           variant="ghost"
           size="sm"
           onClick={onToggle}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           className={cn(
-            "w-full text-sidebar-foreground/80 hover:text-sidebar-foreground hover:bg-sidebar-accent",
+            "w-full min-h-[44px] text-sidebar-foreground/80 hover:text-sidebar-foreground hover:bg-sidebar-accent",
             collapsed ? "px-0 justify-center" : ""
           )}
         >

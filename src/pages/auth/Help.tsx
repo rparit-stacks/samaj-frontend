@@ -1,136 +1,156 @@
-import { Mail, Phone, MessageCircle } from "lucide-react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Mail, MapPin, MessageCircle, Phone, Clock, Search, SearchX, X } from "lucide-react";
 import { LegalPage } from "@/components/auth/LegalPage";
+import { ContactRow } from "@/components/ContactRows";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Input } from "@/components/ui/input";
 import { LEGAL } from "@/lib/legalConfig";
 
-const FAQS = [
+interface Faq {
+  q: string;
+  a: string;
+}
+
+interface FaqGroup {
+  title: string;
+  items: Faq[];
+}
+
+const GROUPS: FaqGroup[] = [
   {
-    q: "I didn't receive my OTP code. What do I do?",
-    a: `Check your spam/junk folder if using email. You can request a new code with "Resend code" after 30 seconds. If it still doesn't arrive, contact ${LEGAL.support.email}.`,
+    title: "Sign in and account",
+    items: [
+      {
+        q: "I didn't receive my OTP code. What do I do?",
+        a: `Check your spam/junk folder if using email. You can request a new code with "Resend code" after 30 seconds. If it still doesn't arrive, contact ${LEGAL.support.email}.`,
+      },
+      {
+        q: "How do I reset my password?",
+        a: `Go to the login screen and tap "Forgot Password?". If self-serve reset isn't available, our support team at ${LEGAL.support.email} will help you securely reset it.`,
+      },
+      {
+        q: "I signed up with Google — can I also set a password?",
+        a: `Contact support at ${LEGAL.support.email} to link a password to a Google-created account.`,
+      },
+      {
+        q: "How do I delete my account?",
+        a: "Go to Settings → Account → Delete Account, or follow the steps on the Account Deletion page linked below. Deletion is permanent and removes your profile data per our Privacy Policy.",
+      },
+    ],
   },
   {
-    q: "How do I reset my password?",
-    a: `Go to the login screen and tap "Forgot Password?". If self-serve reset isn't available, our support team at ${LEGAL.support.email} will help you securely reset it.`,
-  },
-  {
-    q: "Who can see my profile in the directory or matrimony section?",
-    a: "You control this from Settings → Privacy. You can restrict visibility to community members only, or hide specific fields.",
-  },
-  {
-    q: "How do I delete my account?",
-    a: "Go to Settings → Account → Delete Account, or follow the steps on the Account Deletion page linked below. Deletion is permanent and removes your profile data per our Privacy Policy.",
-  },
-  {
-    q: "I signed up with Google — can I also set a password?",
-    a: `Contact support at ${LEGAL.support.email} to link a password to a Google-created account.`,
-  },
-  {
-    q: "Why does the app ask for location?",
-    a: "Only when you tap Add location on a post. We show a short explanation first, then the system permission. Location is approximate (city/area) for the post label — we do not track you in the background. You can type a place manually instead.",
-  },
-  {
-    q: "Is the app for adults only?",
-    a: `Yes. ${LEGAL.appName} is intended for users aged ${LEGAL.minimumAge} and above.`,
+    title: "Privacy and safety",
+    items: [
+      {
+        q: "Who can see my profile in the directory or matrimony section?",
+        a: "You control this from Settings → Privacy. You can restrict visibility to community members only, or hide specific fields.",
+      },
+      {
+        q: "Why does the app ask for location?",
+        a: "Only when you tap Add location on a post. We show a short explanation first, then the system permission. Location is approximate (city/area) for the post label — we do not track you in the background. You can type a place manually instead.",
+      },
+      {
+        q: "Is the app for adults only?",
+        a: `Yes. ${LEGAL.appName} is intended for users aged ${LEGAL.minimumAge} and above.`,
+      },
+    ],
   },
 ];
 
+const S = LEGAL.support;
+
 export default function Help() {
-  const { support } = LEGAL;
+  const [query, setQuery] = useState("");
+
+  const groups = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    if (!term) return GROUPS;
+    return GROUPS.map((g) => ({
+      ...g,
+      items: g.items.filter((i) => i.q.toLowerCase().includes(term) || i.a.toLowerCase().includes(term)),
+    })).filter((g) => g.items.length > 0);
+  }, [query]);
 
   return (
-    <LegalPage title="Help Center" updated={LEGAL.lastUpdated}>
-      <section>
-        <h2>Frequently asked questions</h2>
-        <div className="space-y-4 mt-3">
-          {FAQS.map((item) => (
-            <div key={item.q} className="rounded-2xl bg-muted/50 p-4">
-              <p className="text-sm font-semibold text-foreground">{item.q}</p>
-              <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">{item.a}</p>
-            </div>
-          ))}
+    <LegalPage
+      title="Help Center"
+      updated={LEGAL.lastUpdated}
+      hideToc
+      hideContact
+      prose={false}
+      intro={
+        <div className="relative mt-6">
+          <label htmlFor="help-search" className="sr-only">Search help</label>
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input
+            id="help-search"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search questions, e.g. OTP or password"
+            autoComplete="off"
+            className="pl-12 pr-12"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="press tap-target absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
         </div>
-      </section>
-
-      <section>
-        <h2>Legal &amp; account</h2>
-        <ul className="mt-2 space-y-1">
-          <li>
-            <Link to={LEGAL.urls.privacy} className="text-primary font-medium underline">
-              Privacy Policy
-            </Link>
-          </li>
-          <li>
-            <Link to={LEGAL.urls.terms} className="text-primary font-medium underline">
-              Terms of Service
-            </Link>
-          </li>
-          <li>
-            <Link to={LEGAL.urls.childSafety} className="text-primary font-medium underline">
-              Child Safety Standards
-            </Link>
-          </li>
-          <li>
-            <Link to={LEGAL.urls.deleteAccount} className="text-primary font-medium underline">
-              Delete your account
-            </Link>
-          </li>
-        </ul>
-      </section>
-
-      <section>
-        <h2>Still need help?</h2>
-        <div className="mt-3 space-y-2.5">
-          <a
-            href={`mailto:${support.email}`}
-            className="flex items-center gap-3 rounded-2xl bg-primary/[0.06] px-4 py-4 hover:bg-primary/10 transition-colors"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shrink-0">
-              <Mail className="h-5 w-5" />
+      }
+    >
+      <div className="space-y-8" aria-live="polite">
+        {groups.length === 0 ? (
+          <div role="status" className="flex flex-col items-center rounded-2xl border border-border/70 bg-card px-6 py-10 text-center shadow-card">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+              <SearchX className="h-7 w-7" aria-hidden="true" />
             </span>
-            <span className="text-left min-w-0">
-              <span className="block text-sm font-semibold text-foreground">Email support</span>
-              <span className="block text-xs text-muted-foreground">{support.email}</span>
-            </span>
-          </a>
-
-          <a
-            href={support.phoneTel}
-            className="flex items-center gap-3 rounded-2xl bg-primary/[0.06] px-4 py-4 hover:bg-primary/10 transition-colors"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shrink-0">
-              <Phone className="h-5 w-5" />
-            </span>
-            <span className="text-left min-w-0">
-              <span className="block text-sm font-semibold text-foreground">Call support</span>
-              <span className="block text-xs text-muted-foreground">{support.phoneDisplay}</span>
-            </span>
-          </a>
-
-          <a
-            href={support.whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-3 rounded-2xl bg-primary/[0.06] px-4 py-4 hover:bg-primary/10 transition-colors"
-          >
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shrink-0">
-              <MessageCircle className="h-5 w-5" />
-            </span>
-            <span className="text-left min-w-0">
-              <span className="block text-sm font-semibold text-foreground">WhatsApp</span>
-              <span className="block text-xs text-muted-foreground">
-                {support.phoneDisplay} · {support.officeHours}
-              </span>
-            </span>
-          </a>
-
-          <div className="rounded-2xl bg-muted/50 px-4 py-4 text-sm text-muted-foreground leading-relaxed">
-            <p className="font-semibold text-foreground text-sm mb-1">{LEGAL.orgName}</p>
-            {support.addressLines.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
+            <h2 className="mt-4 text-lg font-semibold">No matching questions</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Try a different word, or contact us below.</p>
           </div>
-        </div>
-      </section>
+        ) : (
+          groups.map((g) => (
+            <section key={g.title} aria-labelledby={`faq-${g.title}`} className="space-y-3">
+              <h2 id={`faq-${g.title}`} className="px-1 text-xl font-bold">{g.title}</h2>
+              <Accordion
+                type="single"
+                collapsible
+                className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-card"
+              >
+                {g.items.map((item) => (
+                  <AccordionItem key={item.q} value={item.q} className="border-b-0">
+                    <AccordionTrigger className="press min-h-[56px] gap-3 px-4 py-3 text-left text-base hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:h-5 [&>svg]:w-5 [&>svg]:text-muted-foreground">
+                      {item.q}
+                    </AccordionTrigger>
+                    <AccordionContent className="px-4 pb-4 text-base leading-relaxed text-muted-foreground">
+                      {item.a}
+                    </AccordionContent>
+                  </AccordionItem>
+                ))}
+              </Accordion>
+            </section>
+          ))
+        )}
+
+        <section aria-labelledby="help-contact" className="space-y-3">
+          <div className="px-1">
+            <h2 id="help-contact" className="text-xl font-bold">Still need help? Contact us</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Our team replies during office hours.</p>
+          </div>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-card">
+            <ContactRow icon={Mail} label="Email support" value={S.email} href={`mailto:${S.email}`} />
+            <ContactRow icon={Phone} label="Call support" value={S.phoneDisplay} href={S.phoneTel} />
+            <ContactRow icon={MessageCircle} tone="bg-success/15 text-success" label="WhatsApp" value={S.phoneDisplay} href={S.whatsappUrl} external />
+            <ContactRow icon={Clock} tone="bg-accent/10 text-accent" label="Office hours" value={S.officeHours} />
+            <ContactRow icon={MapPin} tone="bg-secondary/20 text-secondary-foreground" label={LEGAL.orgName} value={S.addressLines.join(", ")} />
+          </div>
+        </section>
+      </div>
     </LegalPage>
   );
 }

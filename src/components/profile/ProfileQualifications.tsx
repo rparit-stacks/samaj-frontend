@@ -1,11 +1,24 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { GraduationCap, Target, Plus, Pencil, Trash2 } from "lucide-react";
+import { GraduationCap, Target, Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { ErrorState } from "@/components/ui/error-state";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Dialog,
@@ -44,8 +57,11 @@ function errMsg(e: unknown, fallback: string) {
 /** Owner-only profile sections: education qualifications and competitive exams of interest. */
 export function ProfileQualifications() {
   const qc = useQueryClient();
-  const { data: education = [] } = useQuery({ queryKey: ["me", "education"], queryFn: userApi.getEducation });
-  const { data: interests = [] } = useQuery({ queryKey: ["me", "examInterests"], queryFn: userApi.getExamInterests });
+  const eduQ = useQuery({ queryKey: ["me", "education"], queryFn: userApi.getEducation });
+  const examQ = useQuery({ queryKey: ["me", "examInterests"], queryFn: userApi.getExamInterests });
+  const education = eduQ.data ?? [];
+  const interests = examQ.data ?? [];
+  const [pendingDelete, setPendingDelete] = useState<{ kind: "edu" | "exam"; id: string } | null>(null);
 
   const [eduOpen, setEduOpen] = useState(false);
   const [eduEditing, setEduEditing] = useState<EducationEntry | null>(null);
@@ -64,17 +80,17 @@ export function ProfileQualifications() {
   });
 
   return (
-    <div className="px-4 py-3 space-y-4">
-      <section className="rounded-2xl border border-border/70 bg-card p-3 space-y-2">
+    <div className="space-y-4">
+      <section className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <GraduationCap className="h-4 w-4 text-primary" />
-            <p className="font-semibold text-sm">Education</p>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10"><GraduationCap className="h-5 w-5 text-primary" /></span>
+            <h2 className="text-base font-semibold">Education</h2>
           </div>
           <Button
             size="sm"
             variant="outline"
-            className="gap-1 rounded-xl"
+            className="press h-11 shrink-0 gap-1 rounded-xl"
             disabled={education.length >= MAX_ENTRIES}
             onClick={() => {
               setEduEditing(null);
@@ -84,18 +100,22 @@ export function ProfileQualifications() {
             <Plus className="h-4 w-4" /> Add
           </Button>
         </div>
-        {education.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Add your educational qualifications. You can add more than one.</p>
+        {eduQ.isLoading ? (
+          <Skeleton className="h-16 rounded-xl" />
+        ) : eduQ.isError ? (
+          <ErrorState compact error={eduQ.error} onRetry={() => void eduQ.refetch()} retrying={eduQ.isRefetching} />
+        ) : education.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Add your educational qualifications. You can add more than one.</p>
         ) : (
           <ul className="space-y-2">
             {education.map((e) => (
-              <li key={e.id} className="flex items-start justify-between gap-2 rounded-xl bg-muted/40 p-2.5">
+              <li key={e.id} className="flex items-start justify-between gap-2 rounded-xl bg-muted/50 p-3">
                 <div className="min-w-0 text-sm">
-                  <p className="font-medium truncate">
+                  <p className="font-medium break-words">
                     {e.degree}
                     {e.fieldOfStudy ? ` (${e.fieldOfStudy})` : ""}
                   </p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     {levelLabel(e.level)}
                     {e.institution ? ` • ${e.institution}` : ""}
                     {e.yearOfPassing ? ` • ${e.yearOfPassing}` : ""}
@@ -104,7 +124,7 @@ export function ProfileQualifications() {
                 </div>
                 <div className="flex shrink-0">
                   <Button
-                    size="icon-sm"
+                    size="icon" className="press h-11 w-11"
                     variant="ghost"
                     aria-label="Edit qualification"
                     onClick={() => {
@@ -115,13 +135,11 @@ export function ProfileQualifications() {
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <Button
-                    size="icon-sm"
+                    size="icon" className="press h-11 w-11"
                     variant="ghost"
                     aria-label="Delete qualification"
                     disabled={delEdu.isPending}
-                    onClick={() => {
-                      if (window.confirm("Delete this qualification?")) delEdu.mutate(e.id);
-                    }}
+                    onClick={() => setPendingDelete({ kind: "edu", id: e.id })}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -132,16 +150,16 @@ export function ProfileQualifications() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-border/70 bg-card p-3 space-y-2">
+      <section className="rise-in rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3" style={{ "--i": 1 } as React.CSSProperties}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Target className="h-4 w-4 text-primary" />
-            <p className="font-semibold text-sm">Competitive exams I want to prepare for</p>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary/20"><Target className="h-5 w-5 text-secondary-foreground" /></span>
+            <h2 className="text-base font-semibold leading-snug">Competitive exams I am preparing for</h2>
           </div>
           <Button
             size="sm"
             variant="outline"
-            className="gap-1 rounded-xl"
+            className="press h-11 shrink-0 gap-1 rounded-xl"
             disabled={interests.length >= MAX_ENTRIES}
             onClick={() => {
               setExamEditing(null);
@@ -151,15 +169,19 @@ export function ProfileQualifications() {
             <Plus className="h-4 w-4" /> Add
           </Button>
         </div>
-        {interests.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Tell us which exams you are preparing for or interested in.</p>
+        {examQ.isLoading ? (
+          <Skeleton className="h-16 rounded-xl" />
+        ) : examQ.isError ? (
+          <ErrorState compact error={examQ.error} onRetry={() => void examQ.refetch()} retrying={examQ.isRefetching} />
+        ) : interests.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Tell us which exams you are preparing for or interested in.</p>
         ) : (
           <ul className="space-y-2">
             {interests.map((x) => (
-              <li key={x.id} className="flex items-center justify-between gap-2 rounded-xl bg-muted/40 p-2.5">
+              <li key={x.id} className="flex items-center justify-between gap-2 rounded-xl bg-muted/50 p-3">
                 <div className="min-w-0 text-sm">
-                  <p className="font-medium truncate">{x.examName}</p>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <p className="font-medium break-words">{x.examName}</p>
+                  <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
                     <Badge variant={x.status === "PREPARING" ? "default" : "secondary"}>
                       {x.status === "PREPARING" ? "Preparing" : "Interested"}
                     </Badge>
@@ -168,7 +190,7 @@ export function ProfileQualifications() {
                 </div>
                 <div className="flex shrink-0">
                   <Button
-                    size="icon-sm"
+                    size="icon" className="press h-11 w-11"
                     variant="ghost"
                     aria-label="Edit exam"
                     onClick={() => {
@@ -179,11 +201,11 @@ export function ProfileQualifications() {
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <Button
-                    size="icon-sm"
+                    size="icon" className="press h-11 w-11"
                     variant="ghost"
                     aria-label="Remove exam"
                     disabled={delExam.isPending}
-                    onClick={() => delExam.mutate(x.id)}
+                    onClick={() => setPendingDelete({ kind: "exam", id: x.id })}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -193,6 +215,28 @@ export function ProfileQualifications() {
           </ul>
         )}
       </section>
+
+      <AlertDialog open={!!pendingDelete} onOpenChange={(o) => !o && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{pendingDelete?.kind === "edu" ? "Delete this qualification?" : "Remove this exam?"}</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-12">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-12 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (pendingDelete?.kind === "edu") delEdu.mutate(pendingDelete.id);
+                else if (pendingDelete) delExam.mutate(pendingDelete.id);
+                setPendingDelete(null);
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <EducationDialog
         open={eduOpen}
@@ -223,7 +267,7 @@ function EducationDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-md">
         {open && <EducationForm key={entry?.id ?? "new"} entry={entry} onClose={() => onOpenChange(false)} onSaved={onSaved} />}
       </DialogContent>
     </Dialog>
@@ -277,8 +321,8 @@ function EducationForm({ entry, onClose, onSaved }: { entry: EducationEntry | nu
         <DialogTitle>{entry ? "Edit qualification" : "Add qualification"}</DialogTitle>
         <DialogDescription>Only you can see your education details.</DialogDescription>
       </DialogHeader>
-      <div className="space-y-3">
-        <div className="space-y-1.5">
+      <div className="space-y-5">
+        <div className="space-y-2">
           <Label>Level</Label>
           <Select value={level} onValueChange={setLevel}>
             <SelectTrigger>
@@ -293,24 +337,24 @@ function EducationForm({ entry, onClose, onSaved }: { entry: EducationEntry | nu
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label htmlFor="edu-degree">Degree / course</Label>
           <Input id="edu-degree" value={degree} onChange={(e) => setDegree(e.target.value)} placeholder="e.g. B.Tech" maxLength={255} />
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label htmlFor="edu-field">Field / stream (optional)</Label>
           <Input id="edu-field" value={field} onChange={(e) => setField(e.target.value)} placeholder="e.g. Computer Science" maxLength={255} />
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <Label htmlFor="edu-inst">Institution (optional)</Label>
           <Input id="edu-inst" value={institution} onChange={(e) => setInstitution(e.target.value)} maxLength={255} />
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label htmlFor="edu-year">Year of passing</Label>
             <Input id="edu-year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="2024" />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Label htmlFor="edu-grade">Grade / % (optional)</Label>
             <Input id="edu-grade" value={grade} onChange={(e) => setGrade(e.target.value)} maxLength={64} />
           </div>
@@ -321,7 +365,8 @@ function EducationForm({ entry, onClose, onSaved }: { entry: EducationEntry | nu
           Cancel
         </Button>
         <Button onClick={() => void save()} disabled={saving}>
-          {saving ? "Saving..." : "Save"}
+          {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </>
@@ -341,7 +386,7 @@ function ExamInterestDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-md">
         {open && <ExamInterestForm key={entry?.id ?? "new"} entry={entry} onClose={() => onOpenChange(false)} onSaved={onSaved} />}
       </DialogContent>
     </Dialog>
@@ -349,7 +394,7 @@ function ExamInterestDialog({
 }
 
 function ExamInterestForm({ entry, onClose, onSaved }: { entry: ExamInterestEntry | null; onClose: () => void; onSaved: () => void }) {
-  const { data: exams } = useQuery({
+  const { data: exams, isLoading: examsLoading, isError: examsError } = useQuery({
     queryKey: ["exams", "picker"],
     queryFn: () => examsApi.list({ page: 0, size: 100 }),
     staleTime: 5 * 60_000,
@@ -360,16 +405,24 @@ function ExamInterestForm({ entry, onClose, onSaved }: { entry: ExamInterestEntr
   const [year, setYear] = useState(entry?.targetYear ? String(entry.targetYear) : "");
   const [status, setStatus] = useState<"PREPARING" | "INTERESTED">(entry?.status ?? "INTERESTED");
   const [saving, setSaving] = useState(false);
+  const [triedSave, setTriedSave] = useState(false);
+
+  // The name box is only needed when the exam is not in the list.
+  const showNameField = !examsLoading && (pick === CUSTOM_EXAM || catalogue.length === 0);
+  const missingExam = triedSave && !name.trim();
 
   const onPick = (v: string) => {
     setPick(v);
-    if (v !== CUSTOM_EXAM) {
+    if (v === CUSTOM_EXAM) {
+      setName("");
+    } else {
       const ex = catalogue.find((c) => c.id === v);
       if (ex) setName(ex.title);
     }
   };
 
   const save = async () => {
+    setTriedSave(true);
     if (!name.trim()) {
       toast.error("Choose an exam or type its name");
       return;
@@ -399,67 +452,119 @@ function ExamInterestForm({ entry, onClose, onSaved }: { entry: ExamInterestEntr
     }
   };
 
+  const goals = [
+    { value: "INTERESTED" as const, label: "Interested", hint: "Keeping an eye on it" },
+    { value: "PREPARING" as const, label: "Preparing", hint: "Actively studying" },
+  ];
+
   return (
     <>
       <DialogHeader>
         <DialogTitle>{entry ? "Edit exam" : "Add exam"}</DialogTitle>
-        <DialogDescription>Pick an exam from the list or type any other exam.</DialogDescription>
+        <DialogDescription>Tell us which exam you are preparing for or interested in.</DialogDescription>
       </DialogHeader>
-      <div className="space-y-3">
-        <div className="space-y-1.5">
-          <Label>Exam from catalogue</Label>
-          <Select value={pick} onValueChange={onPick}>
-            <SelectTrigger>
-              <SelectValue placeholder="Select an exam" />
-            </SelectTrigger>
-            <SelectContent>
-              {catalogue.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.title}
-                </SelectItem>
-              ))}
-              <SelectItem value={CUSTOM_EXAM}>Other (type below)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="exam-name">Exam name</Label>
-          <Input
-            id="exam-name"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (pick && pick !== CUSTOM_EXAM) setPick(CUSTOM_EXAM);
-            }}
-            maxLength={255}
-            placeholder="e.g. UPSC CSE"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <Label>Status</Label>
-            <Select value={status} onValueChange={(v) => setStatus(v as "PREPARING" | "INTERESTED")}>
-              <SelectTrigger>
-                <SelectValue />
+
+      <div className="space-y-5">
+        <div className="space-y-2">
+          <Label htmlFor="exam-pick">Exam</Label>
+          {examsLoading ? (
+            <Skeleton className="h-12 w-full rounded-xl md:h-10" />
+          ) : catalogue.length > 0 ? (
+            <Select value={pick} onValueChange={onPick}>
+              <SelectTrigger id="exam-pick" aria-invalid={missingExam && !pick}>
+                <SelectValue placeholder="Choose from the list" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="PREPARING">Preparing</SelectItem>
-                <SelectItem value="INTERESTED">Interested</SelectItem>
+                {catalogue.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.title}
+                  </SelectItem>
+                ))}
+                <SelectItem value={CUSTOM_EXAM}>Other exam (type the name)</SelectItem>
               </SelectContent>
             </Select>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {examsError
+                ? "We couldn't load the exam list. You can still type the exam name below."
+                : "No exams are listed yet. Type the exam name below."}
+            </p>
+          )}
+          {missingExam && !showNameField && (
+            <p role="alert" className="text-sm text-destructive">
+              Please choose an exam.
+            </p>
+          )}
+        </div>
+
+        {showNameField && (
+          <div className="space-y-2 rise-in">
+            <Label htmlFor="exam-name">Exam name</Label>
+            <Input
+              id="exam-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={255}
+              autoComplete="off"
+              placeholder="e.g. UPSC Civil Services"
+              aria-invalid={missingExam}
+            />
+            {missingExam && (
+              <p role="alert" className="text-sm text-destructive">
+                Please type the exam name.
+              </p>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="exam-year">Target year (optional)</Label>
-            <Input id="exam-year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="2027" />
+        )}
+
+        <div className="space-y-2">
+          <Label id="exam-goal-label">Your goal</Label>
+          <div role="radiogroup" aria-labelledby="exam-goal-label" className="grid grid-cols-2 gap-3">
+            {goals.map((g) => {
+              const selected = status === g.value;
+              return (
+                <button
+                  key={g.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setStatus(g.value)}
+                  className={cn(
+                    "press-sm min-h-14 select-none rounded-xl border-[1.5px] px-3.5 py-2.5 text-left transition-colors",
+                    selected ? "border-primary bg-primary/10" : "border-input bg-card",
+                  )}
+                >
+                  <span className={cn("block text-sm font-semibold", selected ? "text-primary" : "text-foreground")}>{g.label}</span>
+                  <span className="block text-xs text-muted-foreground">{g.hint}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="exam-year">
+            Target year <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id="exam-year"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={4}
+            value={year}
+            onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            placeholder="e.g. 2027"
+          />
+        </div>
       </div>
+
       <DialogFooter>
         <Button variant="outline" onClick={onClose} disabled={saving}>
           Cancel
         </Button>
         <Button onClick={() => void save()} disabled={saving}>
-          {saving ? "Saving..." : "Save"}
+          {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </>

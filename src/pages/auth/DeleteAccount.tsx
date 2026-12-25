@@ -1,6 +1,9 @@
 import { Link } from "react-router-dom";
+import { AlertTriangle, Mail, Settings as SettingsIcon } from "lucide-react";
 import { LegalPage } from "@/components/auth/LegalPage";
+import { buttonVariants } from "@/components/ui/button";
 import { LEGAL } from "@/lib/legalConfig";
+import { cn } from "@/lib/utils";
 
 /**
  * Public account-deletion resource required by Google Play
@@ -10,7 +13,38 @@ export default function DeleteAccount() {
   const { support } = LEGAL;
 
   return (
-    <LegalPage title="Delete your account" updated={LEGAL.lastUpdated}>
+    <LegalPage
+      title="Delete your account"
+      updated={LEGAL.lastUpdated}
+      intro={
+        <>
+          <div role="note" className="mt-6 flex gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 p-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <p className="text-base leading-relaxed text-foreground/90">
+              Deleting your account cannot be undone. Deleted accounts cannot be restored.
+            </p>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <Link
+              to="/settings#account"
+              className={cn(buttonVariants({ variant: "destructive", size: "lg" }), "press h-12 w-full gap-2 text-base")}
+            >
+              <SettingsIcon className="h-5 w-5" aria-hidden="true" />
+              Delete from the App
+            </Link>
+            <a
+              href={`mailto:${support.email}?subject=${encodeURIComponent("Delete my Samaj account")}`}
+              className={cn(buttonVariants({ variant: "outline", size: "lg" }), "press h-12 w-full gap-2 text-base")}
+            >
+              <Mail className="h-5 w-5" aria-hidden="true" />
+              Request by email
+            </a>
+          </div>
+        </>
+      }
+    >
       <section>
         <h2>Overview</h2>
         <p>
@@ -22,22 +56,22 @@ export default function DeleteAccount() {
 
       <section>
         <h2>Option 1 — Delete from inside the App (recommended)</h2>
-        <ol className="list-decimal pl-5 space-y-1 text-muted-foreground">
+        <ol>
           <li>Open the {LEGAL.appName} app and sign in with your account.</li>
           <li>
-            Go to <strong className="text-foreground">Settings</strong> (profile / account menu).
+            Go to <strong>Settings</strong> (profile / account menu).
           </li>
           <li>
-            Open the <strong className="text-foreground">Account</strong> tab.
+            Open the <strong>Account</strong> tab.
           </li>
           <li>
-            Tap <strong className="text-foreground">Delete Account</strong> under Danger Zone.
+            Tap <strong>Delete Account</strong> under Danger Zone.
           </li>
           <li>Confirm deletion in the dialog. This cannot be undone.</li>
         </ol>
-        <p className="mt-2">
+        <p>
           Deep link while logged in:{" "}
-          <Link to="/settings#account" className="text-primary font-medium underline">
+          <Link to="/settings#account">
             {LEGAL.website}/settings#account
           </Link>
         </p>
@@ -51,10 +85,7 @@ export default function DeleteAccount() {
         </p>
         <ul>
           <li>
-            To:{" "}
-            <a href={`mailto:${support.email}`} className="text-primary font-medium underline">
-              {support.email}
-            </a>
+            To: <a href={`mailto:${support.email}`}>{support.email}</a>
           </li>
           <li>
             Subject: <strong>Delete my Samaj account</strong>
@@ -67,11 +98,7 @@ export default function DeleteAccount() {
         <p>
           We will verify ownership of the account and complete deletion within{" "}
           <strong>7 business days</strong> of a verified request (sooner when possible). You may
-          also call{" "}
-          <a href={support.phoneTel} className="text-primary font-medium underline">
-            {support.phoneDisplay}
-          </a>{" "}
-          during {support.officeHours}.
+          also call <a href={support.phoneTel}>{support.phoneDisplay}</a> during {support.officeHours}.
         </p>
       </section>
 
@@ -83,9 +110,7 @@ export default function DeleteAccount() {
           <li>Matrimony profile linked to your account (if any).</li>
           <li>Personal contact details (email, phone) associated with the account.</li>
           <li>Device push-notification tokens.</li>
-          <li>
-            Content that is solely yours may be removed or anonymised (see exceptions below).
-          </li>
+          <li>Content that is solely yours may be removed or anonymised (see exceptions below).</li>
         </ul>
       </section>
 
@@ -110,39 +135,6 @@ export default function DeleteAccount() {
           After an in-app deletion or a verified email request, personal data is deleted or
           anonymised within <strong>30 days</strong>. Backup copies may take a short additional
           period to expire. Deleted accounts cannot be restored.
-        </p>
-      </section>
-
-      <section>
-        <h2>Contact</h2>
-        <p>
-          <strong>{LEGAL.orgName}</strong>
-          <br />
-          Email:{" "}
-          <a href={`mailto:${support.email}`} className="text-primary font-medium underline">
-            {support.email}
-          </a>
-          <br />
-          Phone:{" "}
-          <a href={support.phoneTel} className="text-primary font-medium underline">
-            {support.phoneDisplay}
-          </a>
-          <br />
-          Address: {support.addressOneLine}
-        </p>
-        <p className="mt-3">
-          Related:{" "}
-          <Link to={LEGAL.urls.privacy} className="text-primary font-medium underline">
-            Privacy Policy
-          </Link>
-          {" · "}
-          <Link to={LEGAL.urls.terms} className="text-primary font-medium underline">
-            Terms of Service
-          </Link>
-          {" · "}
-          <Link to={LEGAL.urls.help} className="text-primary font-medium underline">
-            Help Center
-          </Link>
         </p>
       </section>
     </LegalPage>

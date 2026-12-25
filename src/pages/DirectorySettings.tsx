@@ -1,105 +1,43 @@
-import { useState, useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
+import { useState, useEffect, useRef, useMemo } from "react";
+import type React from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  ChevronLeft,
-  Plus,
-  Trash2,
-  GripVertical,
-  Phone,
-  MessageCircle,
-  Mail,
-  Link as LinkIcon,
-  Save,
-  Eye,
-  EyeOff,
-  ChevronUp,
-  ChevronDown,
-} from "lucide-react";
+import { ErrorState } from "@/components/ui/error-state";
+import { Plus, Save, Eye, EyeOff, Loader2, LayoutList, SlidersHorizontal, Check, Undo2, Link as LinkIcon, ExternalLink } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
-import { directoryApi, type DirectorySettings } from "@/lib/api";
+import { friendlyErrorText } from "@/lib/errors";
+import { useAuth } from "@/context/AuthContext";
+import { directoryApi, type DirectorySettings, type DirectoryProfileSummary } from "@/lib/api";
+import {
+  ActionEditorRow,
+  SectionCard,
+  SettingsSkeleton,
+  getDefaultLabel,
+  validateAction,
+  type ActionRow,
+} from "@/components/directory/settings-parts";
+import { DirectoryGridCard } from "@/components/directory/directory-parts";
+import { getActionHref } from "@/lib/directoryActions";
 
-const ACTION_TYPES = [
-  { value: "CALL", label: "Phone Call", icon: <Phone className="h-4 w-4" /> },
-  { value: "WHATSAPP", label: "WhatsApp", icon: <MessageCircle className="h-4 w-4" /> },
-  { value: "EMAIL", label: "Email", icon: <Mail className="h-4 w-4" /> },
-  { value: "LINK", label: "Link / URL", icon: <LinkIcon className="h-4 w-4" /> },
-];
-
-function getPlaceholder(type: string): string {
-  switch (type) {
-    case "CALL": return "e.g. +91 9876543210";
-    case "WHATSAPP": return "e.g. 9876543210";
-    case "EMAIL": return "e.g. user@example.com";
-    default: return "e.g. https://example.com";
-  }
-}
-
-function getDefaultLabel(type: string): string {
-  switch (type) {
-    case "CALL": return "Call";
-    case "WHATSAPP": return "WhatsApp";
-    case "EMAIL": return "Email";
-    default: return "Website";
-  }
-}
-
-interface ActionRow {
-  type: string;
-  label: string;
-  value: string;
-}
-
-/** True when the row's value makes sense for its type. Blank is treated as "not filled in yet". */
-function validateAction(a: ActionRow): boolean {
-  const v = a.value.trim();
-  if (!v) return true;
-  switch (a.type) {
-    case "CALL":
-    case "WHATSAPP": {
-      const digits = v.replace(/\D/g, "");
-      return digits.length >= 10 && digits.length <= 15;
-    }
-    case "EMAIL":
-      return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
-    default:
-      return /^(https?:\/\/)?[\w-]+(\.[\w-]+)+([/?#][^\s]*)?$/i.test(v);
-  }
-}
-
-function validationMessage(type: string): string {
-  switch (type) {
-    case "CALL":
-    case "WHATSAPP":
-      return "Enter a valid phone number (10–15 digits).";
-    case "EMAIL":
-      return "Enter a valid email address.";
-    default:
-      return "Enter a valid URL, e.g. https://example.com";
-  }
-}
+const toRows = (s: DirectorySettings): ActionRow[] => s.actions.map((a) => ({ type: a.type, label: a.label, value: a.value }));
 
 export default function DirectorySettingsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ["directory", "mySettings"],
     queryFn: () => directoryApi.getMySettings(),
+  });
+
+  // The member's own real profile powers the live preview (no sample data).
+  const meQ = useQuery({
+    queryKey: ["directory", "profile", user?.id],
+    queryFn: () => directoryApi.get(user!.id),
+    enabled: !!user?.id,
   });
 
   const [visible, setVisible] = useState(true);
@@ -113,34 +51,67 @@ export default function DirectorySettingsPage() {
     if (!settings || hydratedRef.current) return;
     hydratedRef.current = true;
     setVisible(settings.visible);
-    setActions(settings.actions.map((a) => ({ type: a.type, label: a.label, value: a.value })));
+    setActions(toRows(settings));
     setDirty(false);
   }, [settings]);
+
+  // Warn before leaving the page with unsaved edits (browser / tab close).
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  const afterSaved = (saved: DirectorySettings) => {
+    queryClient.setQueryData(["directory", "mySettings"], saved);
+    // Refresh the directory list/detail so the change is visible immediately.
+    void queryClient.invalidateQueries({ queryKey: ["directory", "members"] });
+    void queryClient.invalidateQueries({ queryKey: ["directory", "profile"] });
+  };
 
   const saveMutation = useMutation({
     mutationFn: (data: DirectorySettings) => directoryApi.updateMySettings(data),
     onSuccess: (saved) => {
       // Trust the server's normalised response (it drops blanks and renumbers
       // sortOrder) so the form shows exactly what was persisted.
-      queryClient.setQueryData(["directory", "mySettings"], saved);
       setVisible(saved.visible);
-      setActions(saved.actions.map((a) => ({ type: a.type, label: a.label, value: a.value })));
+      setActions(toRows(saved));
       setDirty(false);
-      // Refresh the directory list/detail so the change is visible immediately.
-      void queryClient.invalidateQueries({ queryKey: ["directory", "members"] });
-      void queryClient.invalidateQueries({ queryKey: ["directory", "profile"] });
+      afterSaved(saved);
       toast({ title: "Settings saved", description: "Your directory preferences have been updated." });
     },
     onError: (err: unknown) => {
+      toast({ title: "Could not save", description: friendlyErrorText(err), variant: "destructive" });
+    },
+  });
+
+  // Visibility saves immediately; the last saved buttons are re-sent so unsaved edits are not persisted by accident.
+  const visibilityMutation = useMutation({
+    mutationFn: (next: boolean) =>
+      directoryApi.updateMySettings({ visible: next, actions: settings?.actions ?? [] }),
+    onMutate: (next) => {
+      const previous = visible;
+      setVisible(next);
+      return { previous };
+    },
+    onSuccess: (saved) => {
+      afterSaved(saved);
       toast({
-        title: "Save failed",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
+        title: saved.visible ? "You are visible in the directory" : "You are hidden from the directory",
       });
+    },
+    onError: (err, _next, ctx) => {
+      setVisible(ctx?.previous ?? true);
+      toast({ title: "Could not change visibility", description: friendlyErrorText(err), variant: "destructive" });
     },
   });
 
   const invalidRows = actions.filter((a) => a.value.trim() && !validateAction(a));
+  const saving = saveMutation.isPending;
 
   const handleSave = () => {
     if (invalidRows.length > 0) {
@@ -151,211 +122,196 @@ export default function DirectorySettingsPage() {
       });
       return;
     }
-    const payload: DirectorySettings = {
+    saveMutation.mutate({
       visible,
       actions: actions
         .filter((a) => a.value.trim())
-        .map((a, i) => ({ type: a.type, label: a.label || getDefaultLabel(a.type), value: a.value.trim(), sortOrder: i })),
-    };
-    saveMutation.mutate(payload);
+        .map((a, i) => ({ type: a.type, label: a.label.trim() || getDefaultLabel(a.type), value: a.value.trim(), sortOrder: i })),
+    });
   };
 
-  const addAction = () => {
-    setActions([...actions, { type: "CALL", label: "Call", value: "" }]);
+  const discard = () => {
+    if (!settings) return;
+    setActions(toRows(settings));
+    setDirty(false);
+  };
+
+  const edit = (next: ActionRow[]) => {
+    setActions(next);
     setDirty(true);
   };
-
-  const removeAction = (index: number) => {
-    setActions(actions.filter((_, i) => i !== index));
-    setDirty(true);
-  };
-
-  const updateAction = (index: number, field: keyof ActionRow, value: string) => {
+  const addAction = () => edit([...actions, { type: "CALL", label: "Call", value: "" }]);
+  const removeAction = (i: number) => edit(actions.filter((_, idx) => idx !== i));
+  const updateAction = (i: number, field: keyof ActionRow, value: string) => {
     const updated = [...actions];
-    updated[index] = { ...updated[index], [field]: value };
-    if (field === "type") {
-      updated[index].label = getDefaultLabel(value);
-    }
-    setActions(updated);
-    setDirty(true);
+    updated[i] = { ...updated[i], [field]: value };
+    if (field === "type") updated[i].label = getDefaultLabel(value);
+    edit(updated);
   };
-
   const moveAction = (from: number, to: number) => {
     if (to < 0 || to >= actions.length) return;
     const updated = [...actions];
     const [item] = updated.splice(from, 1);
     updated.splice(to, 0, item);
-    setActions(updated);
-    setDirty(true);
+    edit(updated);
   };
+
+  // Preview built from the member's real data plus the buttons currently being edited.
+  const previewActions = useMemo(
+    () =>
+      actions
+        .filter((a) => a.value.trim() && validateAction(a))
+        .map((a, i) => ({ type: a.type, label: a.label.trim() || getDefaultLabel(a.type), value: a.value.trim(), sortOrder: i })),
+    [actions],
+  );
+  const preview: DirectoryProfileSummary | null = meQ.data
+    ? { userId: meQ.data.userId, fullName: meQ.data.fullName, photoUrl: meQ.data.photoUrl, city: meQ.data.city, actions: previewActions }
+    : null;
+  const previewLinks = previewActions.filter((a) => !["CALL", "WHATSAPP", "EMAIL"].includes(a.type));
+
+  const saveButton = (
+    <Button
+      type="button"
+      onClick={handleSave}
+      disabled={!dirty || invalidRows.length > 0 || saving}
+      className="press min-h-12 w-full gap-2"
+    >
+      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : dirty ? <Save className="h-4 w-4" /> : <Check className="h-4 w-4" />}
+      {saving ? "Saving" : dirty ? "Save changes" : "All changes saved"}
+    </Button>
+  );
 
   if (isLoading) {
     return (
-      <AppLayout title="Directory Settings">
-        <div className="p-4 md:p-6 max-w-2xl mx-auto space-y-4">
-          <div className="h-10 bg-muted/60 rounded animate-pulse" />
-          <div className="h-40 bg-muted/60 rounded-xl animate-pulse" />
-          <div className="h-60 bg-muted/60 rounded-xl animate-pulse" />
+      <AppLayout title="Directory settings" backTo="/directory">
+        <SettingsSkeleton />
+      </AppLayout>
+    );
+  }
+
+  if (isError || !settings) {
+    return (
+      <AppLayout title="Directory settings" backTo="/directory">
+        <div className="mx-auto max-w-2xl p-4 md:p-6">
+          <ErrorState error={error} onRetry={() => void refetch()} retrying={isRefetching} />
         </div>
       </AppLayout>
     );
   }
 
-  return (
-    <AppLayout title="Directory Settings">
-      <div className="p-4 md:p-6 max-w-2xl mx-auto space-y-5">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Link to="/directory">
-              <Button variant="ghost" size="icon">
-                <ChevronLeft className="h-5 w-5" />
-              </Button>
-            </Link>
-            <h1 className="text-xl font-bold">Directory Settings</h1>
-          </div>
-          <Button
-            onClick={handleSave}
-            disabled={!dirty || invalidRows.length > 0 || saveMutation.isPending}
-            className="gap-2"
-          >
-            <Save className="h-4 w-4" />
-            {saveMutation.isPending ? "Saving…" : dirty ? "Save" : "Saved"}
-          </Button>
-        </div>
+  const stagger = (i: number) => ({ "--i": i }) as React.CSSProperties;
 
+  return (
+    <AppLayout title="Directory settings" backTo="/directory">
+      <div className="mx-auto max-w-2xl space-y-4 p-4 md:p-6">
         {/* Visibility */}
-        <Card className="border-0 shadow-card">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Profile Visibility</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                {visible ? (
-                  <Eye className="h-5 w-5 text-green-600" />
-                ) : (
-                  <EyeOff className="h-5 w-5 text-muted-foreground" />
-                )}
-                <div>
-                  <p className="text-sm font-medium">
-                    {visible ? "Visible in Directory" : "Hidden from Directory"}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {visible
-                      ? "Other members can see your profile in the directory."
-                      : "Your profile will not appear in the directory list."}
-                  </p>
-                </div>
-              </div>
+        <SectionCard
+          title="Show me in the directory"
+          icon={visible ? Eye : EyeOff}
+          tone={visible ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"}
+          description={
+            visible
+              ? "Other members can find your profile and use your buttons."
+              : "You will not appear in the member list."
+          }
+          action={
+            <div className="flex h-11 min-w-11 items-center justify-center gap-2">
+              {visibilityMutation.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />}
               <Switch
                 checked={visible}
-                onCheckedChange={(v) => { setVisible(v); setDirty(true); }}
+                disabled={visibilityMutation.isPending || saving}
+                aria-label="Show me in the directory"
+                onCheckedChange={(v) => visibilityMutation.mutate(v)}
               />
             </div>
-          </CardContent>
-        </Card>
+          }
+          style={stagger(0)}
+        >
+          <p role="status" aria-live="polite" className="text-sm font-medium">
+            {visible ? "Visible in the directory" : "Hidden from the directory"}
+          </p>
+        </SectionCard>
+
+        {/* Preview */}
+        <SectionCard
+          title="How your card looks"
+          icon={LayoutList}
+          tone="bg-accent/10 text-accent"
+          description="Updates as you edit. This is your real profile."
+          style={stagger(1)}
+        >
+          {meQ.isLoading ? (
+            <div className="mx-auto h-44 w-full max-w-[220px] skeleton-shimmer rounded-2xl" role="status" aria-label="Loading preview" />
+          ) : meQ.isError ? (
+            <ErrorState compact error={meQ.error} onRetry={() => void meQ.refetch()} retrying={meQ.isRefetching} />
+          ) : preview ? (
+            <div className="mx-auto max-w-[240px]">
+              <DirectoryGridCard member={preview} />
+              {!visible && (
+                <p className="mt-2 text-center text-xs text-muted-foreground">Hidden right now, others will not see this card.</p>
+              )}
+              {previewLinks.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {previewLinks.map((l, i) => (
+                    <li key={i}>
+                      <a
+                        href={getActionHref(l)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="press flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <LinkIcon className="h-4 w-4 text-primary" />
+                        <span className="min-w-0 flex-1 truncate">{l.label}</span>
+                        <ExternalLink className="h-4 w-4 text-muted-foreground" />
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
+        </SectionCard>
 
         {/* Action buttons */}
-        <Card className="border-0 shadow-card">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base">Action Buttons</CardTitle>
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={addAction}>
-                <Plus className="h-3.5 w-3.5" />
-                Add
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              These buttons appear on your directory card. Others can click them to call, WhatsApp, email, or visit a link.
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-3">
+        <SectionCard
+          title="Contact buttons"
+          icon={SlidersHorizontal}
+          description="Choose how members can reach you: call, WhatsApp, email or a link. Use the arrows to change the order."
+          style={stagger(2)}
+        >
+          <div className="space-y-3">
             {actions.length === 0 && (
-              <p className="text-sm text-muted-foreground text-center py-6">
-                No action buttons configured. Click "Add" to create one.
+              <p className="rounded-2xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+                No buttons yet. Add one so members can contact you.
               </p>
             )}
-            {actions.map((action, index) => {
-              const isValid = validateAction(action);
-              return (
-                <div key={index} className="flex items-start gap-2 p-3 rounded-lg border bg-muted/30">
-                  <div className="mt-1 flex flex-col items-center text-muted-foreground">
-                    <button
-                      type="button"
-                      aria-label="Move up"
-                      className="p-0.5 hover:text-foreground disabled:opacity-30"
-                      onClick={() => moveAction(index, index - 1)}
-                      disabled={index === 0}
-                    >
-                      <ChevronUp className="h-4 w-4" />
-                    </button>
-                    <GripVertical className="h-3.5 w-3.5 opacity-50" />
-                    <button
-                      type="button"
-                      aria-label="Move down"
-                      className="p-0.5 hover:text-foreground disabled:opacity-30"
-                      onClick={() => moveAction(index, index + 1)}
-                      disabled={index === actions.length - 1}
-                    >
-                      <ChevronDown className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="flex-1 space-y-2">
-                    <div className="flex gap-2">
-                      <div className="w-36">
-                        <Select
-                          value={action.type}
-                          onValueChange={(v) => updateAction(index, "type", v)}
-                        >
-                          <SelectTrigger className="h-9">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {ACTION_TYPES.map((t) => (
-                              <SelectItem key={t.value} value={t.value}>
-                                <span className="flex items-center gap-2">
-                                  {t.icon}
-                                  {t.label}
-                                </span>
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="flex-1">
-                        <Input
-                          placeholder="Button label"
-                          value={action.label}
-                          onChange={(e) => updateAction(index, "label", e.target.value)}
-                          className="h-9"
-                        />
-                      </div>
-                    </div>
-                    <Input
-                      placeholder={getPlaceholder(action.type)}
-                      value={action.value}
-                      onChange={(e) => updateAction(index, "value", e.target.value)}
-                      className={cn("h-9", !isValid && "border-destructive focus-visible:ring-destructive")}
-                      aria-invalid={!isValid}
-                    />
-                    {!isValid && (
-                      <p className="text-xs text-destructive">{validationMessage(action.type)}</p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Remove action"
-                    onClick={() => removeAction(index)}
-                    className="mt-2 text-destructive hover:text-destructive/80 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              );
-            })}
-          </CardContent>
-        </Card>
+            {actions.map((action, index) => (
+              <ActionEditorRow
+                key={index}
+                index={index}
+                total={actions.length}
+                action={action}
+                onChange={(field, value) => updateAction(index, field, value)}
+                onMove={(to) => moveAction(index, to)}
+                onRemove={() => removeAction(index)}
+              />
+            ))}
+            <Button type="button" variant="outline" className="press min-h-12 w-full gap-2 border-dashed" onClick={addAction}>
+              <Plus className="h-4 w-4" />
+              Add a button
+            </Button>
+          </div>
+
+          <div className="mt-5 space-y-2">
+            {saveButton}
+            {dirty && !saving && (
+              <Button type="button" variant="ghost" className="press min-h-11 w-full gap-2" onClick={discard}>
+                <Undo2 className="h-4 w-4" />
+                Discard changes
+              </Button>
+            )}
+          </div>
+        </SectionCard>
       </div>
     </AppLayout>
   );

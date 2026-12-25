@@ -59,7 +59,7 @@ export function MemberCard({
     return (
       <Link 
         to={profileHref}
-        className="flex items-center gap-3 p-3 min-w-0 rounded-xl bg-card hover:bg-muted/50 transition-colors touch-manipulation"
+        className="flex items-center gap-3 p-3 min-w-0 rounded-xl bg-card hover:bg-muted/50 active:bg-muted/60 transition-colors touch-manipulation press-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Avatar className="h-10 w-10">
           <AvatarImage src={avatar} alt={name} />
@@ -83,7 +83,7 @@ export function MemberCard({
       <Link
         to={profileHref}
         className={cn(
-          "group block w-full min-w-0 rounded-xl sm:rounded-2xl p-3 sm:p-4",
+          "group block w-full min-w-0 rounded-xl sm:rounded-2xl p-3 sm:p-4 press-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "bg-card shadow-card hover:shadow-card-hover transition-all duration-300",
           "text-left sm:text-center"
         )}
@@ -137,7 +137,8 @@ export function MemberCard({
       to={profileHref}
       className={cn(
         "flex flex-col sm:flex-row gap-3 sm:gap-4 p-3 sm:p-4 min-w-0",
-        "rounded-xl sm:rounded-2xl bg-card shadow-card hover:shadow-card-hover transition-all duration-300"
+        "group rounded-xl sm:rounded-2xl bg-card shadow-card hover:shadow-card-hover transition-all duration-300",
+        "press-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       )}
     >
       <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">

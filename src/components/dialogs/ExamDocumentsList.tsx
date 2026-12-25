@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Download, ExternalLink, Eye, FileText, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { ExamDocumentDto } from "@/lib/api";
@@ -17,10 +12,10 @@ export function formatFileSize(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Inline PDF rendering is unreliable on phones/tablets; open those in a new tab instead. */
+/** Inline PDF rendering is unreliable on phones/tablets and in WebViews; those open the browser instead. */
 function canEmbedPdf(): boolean {
   if (typeof navigator === "undefined") return false;
-  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const mobile = /Android|iPhone|iPad|iPod|Mobile|; wv\)/i.test(navigator.userAgent);
   if (mobile) return false;
   const nav = navigator as Navigator & { pdfViewerEnabled?: boolean };
   return nav.pdfViewerEnabled !== false;
@@ -31,6 +26,8 @@ function safeFileName(doc: ExamDocumentDto): string {
   return base.toLowerCase().endsWith(".pdf") ? base : `${base}.pdf`;
 }
 
+const rowBtn = "press min-h-11 gap-2";
+
 interface ExamDocumentsListProps {
   documents: ExamDocumentDto[];
 }
@@ -39,18 +36,14 @@ export function ExamDocumentsList({ documents }: ExamDocumentsListProps) {
   const { toast } = useToast();
   const [viewing, setViewing] = useState<ExamDocumentDto | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const embed = canEmbedPdf();
 
   if (!documents.length) return null;
 
-  const handleView = (doc: ExamDocumentDto) => {
-    if (canEmbedPdf()) {
-      setViewing(doc);
-    } else {
-      window.open(doc.url, "_blank", "noopener,noreferrer");
-    }
-  };
-
-  const handleDownload = async (doc: ExamDocumentDto) => {
+  /** Desktop only: save the file through a blob so it downloads instead of previewing. Any failure is reported. */
+  const handleDownload = async (e: React.MouseEvent<HTMLAnchorElement>, doc: ExamDocumentDto) => {
+    if (!embed) return; // phones: the plain https link opens in the browser
+    e.preventDefault();
     setDownloadingId(doc.id);
     try {
       const res = await fetch(doc.url);
@@ -64,16 +57,20 @@ export function ExamDocumentsList({ documents }: ExamDocumentsListProps) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-    } catch {
-      // Cross-origin fetch blocked or failed: let the browser handle the file directly.
-      const win = window.open(doc.url, "_blank", "noopener,noreferrer");
-      if (!win) {
-        toast({
-          title: "Could not download",
-          description: "Please allow pop-ups or use the View option.",
-          variant: "destructive",
-        });
-      }
+    } catch (err) {
+      console.warn("Blob download failed, opening the file link instead", err);
+      const a = document.createElement("a");
+      a.href = doc.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast({
+        title: "Download did not start",
+        description: "We opened the file in a new tab instead. Save it from there.",
+        variant: "destructive",
+      });
     } finally {
       setDownloadingId(null);
     }
@@ -81,70 +78,62 @@ export function ExamDocumentsList({ documents }: ExamDocumentsListProps) {
 
   return (
     <>
-      <div className="space-y-2">
-        <h4 className="font-semibold flex items-center gap-2 text-sm">
-          <FileText className="h-4 w-4 text-primary" />
-          Documents (PDF)
-        </h4>
-        <ul className="space-y-2">
-          {documents.map((doc) => (
-            <li
-              key={doc.id}
-              className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium truncate">{doc.title}</p>
-                <p className="text-xs text-muted-foreground truncate">
-                  {doc.fileName}
-                  {formatFileSize(doc.sizeBytes) ? ` · ${formatFileSize(doc.sizeBytes)}` : ""}
-                </p>
+      <ul className="space-y-3">
+        {documents.map((doc) => {
+          const size = formatFileSize(doc.sizeBytes);
+          return (
+            <li key={doc.id} className="rounded-2xl border border-border/60 bg-card p-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive" aria-hidden>
+                  <FileText className="h-6 w-6" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 text-sm font-semibold leading-snug">{doc.title}</p>
+                  <p className="truncate text-xs text-muted-foreground">{[doc.fileName, size].filter(Boolean).join(" · ")}</p>
+                </div>
               </div>
-              <div className="flex gap-2 shrink-0">
-                <Button type="button" variant="outline" size="sm" onClick={() => handleView(doc)}>
-                  <Eye className="h-4 w-4 mr-1" />
-                  View
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleDownload(doc)}
-                  disabled={downloadingId === doc.id}
-                >
-                  {downloadingId === doc.id ? (
-                    <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4 mr-1" />
-                  )}
-                  Download
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
-        <DialogContent className="w-[calc(100vw-1.25rem)] max-w-5xl h-[90vh] p-3 sm:p-4 flex flex-col gap-2">
-          <DialogHeader className="p-0 pr-8">
-            <DialogTitle className="text-base truncate">{viewing?.title}</DialogTitle>
-          </DialogHeader>
-          {viewing && (
-            <>
-              <iframe
-                title={viewing.title}
-                src={viewing.url}
-                className="flex-1 w-full rounded border bg-white"
-              />
-              <div className="flex justify-end">
-                <Button variant="outline" size="sm" asChild>
-                  <a href={viewing.url} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="h-4 w-4 mr-1" />
-                    Open in new tab
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                {embed ? (
+                  <Button type="button" variant="outline" className={rowBtn} onClick={() => setViewing(doc)}>
+                    <Eye className="h-4 w-4" aria-hidden />
+                    View
+                  </Button>
+                ) : (
+                  <Button variant="outline" className={rowBtn} asChild>
+                    <a href={doc.url} target="_blank" rel="noopener noreferrer">
+                      <Eye className="h-4 w-4" aria-hidden />
+                      View
+                    </a>
+                  </Button>
+                )}
+                <Button className={rowBtn} asChild disabled={downloadingId === doc.id}>
+                  <a href={doc.url} target="_blank" rel="noopener noreferrer" onClick={(e) => handleDownload(e, doc)}>
+                    {downloadingId === doc.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
+                    Download
                   </a>
                 </Button>
               </div>
-            </>
+            </li>
+          );
+        })}
+      </ul>
+
+      <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
+        <DialogContent className="h-[90dvh] sm:max-w-5xl">
+          <DialogHeader>
+            <DialogTitle className="truncate text-base">{viewing?.title}</DialogTitle>
+            <DialogDescription className="sr-only">PDF preview</DialogDescription>
+          </DialogHeader>
+          {viewing && (
+            <div className="flex min-h-0 flex-col gap-3">
+              <iframe title={viewing.title} src={viewing.url} className="h-[60dvh] w-full rounded-xl border bg-white" />
+              <Button variant="outline" className="press min-h-11 gap-2 self-end" asChild>
+                <a href={viewing.url} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-4 w-4" aria-hidden />
+                  Open in new tab
+                </a>
+              </Button>
+            </div>
           )}
         </DialogContent>
       </Dialog>

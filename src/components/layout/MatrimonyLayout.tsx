@@ -1,8 +1,10 @@
 import { ReactNode, useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Heart, LayoutDashboard, MessageCircle, UserCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { matrimonyApi } from "@/lib/api";
 
 interface MatrimonyLayoutProps {
   children: ReactNode;
@@ -12,11 +14,16 @@ interface MatrimonyLayoutProps {
 }
 
 const navItems = [
-  { to: "/matrimony/my", label: "My Profile", icon: UserCircle2 },
+  { to: "/matrimony/my", label: "My profiles", icon: UserCircle2 },
   { to: "/matrimony/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/matrimony", label: "Matches", icon: Heart },
-  { to: "/matrimony/chats", label: "Chat", icon: MessageCircle },
+  { to: "/matrimony/chats", label: "Chats", icon: MessageCircle },
+  { to: "/matrimony", label: "Browse", icon: Heart },
 ] as const;
+
+/** Cap the badge so it never overflows the tab. */
+function badgeText(n: number): string {
+  return n > 9 ? "9+" : String(n);
+}
 
 export function MatrimonyLayout({
   children,
@@ -28,6 +35,17 @@ export function MatrimonyLayout({
 }: MatrimonyLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Real data only: interests waiting for my answer. A failed request just hides the badge.
+  const { data: received } = useQuery({
+    queryKey: ["matrimony-interests", "received-pending"],
+    queryFn: () => matrimonyApi.listInterestsReceived({ page: 0, size: 50 }),
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const pendingReceived = received?.content.filter((i) => i.status === "PENDING").length ?? 0;
+  const badgeFor = (to: string) => (to === "/matrimony/dashboard" ? pendingReceived : 0);
 
   const activeTo = useMemo(() => {
     const path = location.pathname;
@@ -52,135 +70,127 @@ export function MatrimonyLayout({
   };
 
   return (
-    <div className="h-screen flex w-full bg-background">
+    <div className="flex h-dvh w-full bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden md:flex w-[260px] bg-sidebar sticky top-0 h-screen border-r border-sidebar-border">
-        <div className="flex flex-col h-full">
-          <div className="h-16 px-4 border-b border-sidebar-border flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sidebar-primary flex items-center justify-center flex-shrink-0">
-              <Heart className="h-5 w-5 text-sidebar-primary-foreground" />
+      <aside className="sticky top-0 hidden h-dvh w-[260px] border-r border-sidebar-border bg-sidebar md:flex">
+        <div className="flex h-full w-full flex-col">
+          <div className="flex h-16 items-center gap-3 border-b border-sidebar-border px-4">
+            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-sidebar-primary">
+              <Heart className="h-5 w-5 text-sidebar-primary-foreground" aria-hidden />
             </div>
             <div className="min-w-0">
-              <h1 className="font-bold text-sidebar-foreground text-lg truncate">Matrimony</h1>
-              <p className="text-xs text-sidebar-foreground/60 truncate">Profiles & matching</p>
+              <h1 className="truncate text-lg font-bold text-sidebar-foreground">Matrimony</h1>
+              <p className="truncate text-xs text-sidebar-foreground/60">Profiles & matching</p>
             </div>
           </div>
 
-          <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
+          <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Matrimony sections">
             {navItems.map((item) => {
               const isActive = activeTo === item.to;
+              const count = badgeFor(item.to);
               return (
                 <Link
                   key={item.to}
                   to={item.to}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group",
+                    "press flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isActive
                       ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-md"
                       : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   )}
                 >
-                  <item.icon
-                    className={cn(
-                      "h-5 w-5 flex-shrink-0 transition-transform duration-200",
-                      !isActive && "group-hover:scale-110",
-                    )}
-                  />
-                  <span className="font-medium">{item.label}</span>
+                  <item.icon className="h-5 w-5 flex-shrink-0" aria-hidden />
+                  <span className="flex-1 font-medium">{item.label}</span>
+                  {count > 0 && (
+                    <span
+                      className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-secondary px-1.5 text-[11px] font-bold text-secondary-foreground"
+                      aria-label={`${count} pending ${count === 1 ? "interest" : "interests"}`}
+                    >
+                      {badgeText(count)}
+                    </span>
+                  )}
                 </Link>
               );
             })}
           </nav>
 
-          <div className="px-4 py-3 border-t border-sidebar-border">
+          <div className="border-t border-sidebar-border px-4 py-3">
             <Button
               variant="outline"
-              className="w-full justify-start gap-2"
+              className="press w-full justify-start gap-2"
               onClick={() => handleBack(backMode)}
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4" aria-hidden />
               Back to Samaj
             </Button>
           </div>
         </div>
       </aside>
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Mobile header */}
-        <header className="sticky top-0 z-40 md:hidden">
-          <div className="glass border-b border-border/70">
-            <div className="flex items-center justify-between h-16 px-4">
+      {/* Main column */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Mobile header + segmented tabs (fixed above the scrolling content) */}
+        <header className="z-40 shrink-0 border-b border-border/70 bg-background/95 pt-safe-top backdrop-blur md:hidden">
+          <div className="flex h-14 items-center gap-2 px-2">
             <Button
               variant="ghost"
               size="icon"
-              className="tap-target rounded-2xl bg-muted/40 hover:bg-muted/70"
+              className="press tap-target shrink-0 rounded-full"
               onClick={() => handleBack(backMode)}
               aria-label="Back"
             >
               <ChevronLeft className="h-5 w-5" />
             </Button>
-
-            <div className="min-w-0 text-center flex-1 px-2">
-              <div className="inline-flex items-center gap-2 max-w-full">
-                <div className="h-9 w-9 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-500 text-white flex items-center justify-center shadow-glow ring-1 ring-rose-200/20">
-                  <Heart className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 text-left">
-                  <p className="font-semibold leading-tight truncate">{title}</p>
-                  <p className="text-[11px] text-muted-foreground leading-none truncate">Swipe to match</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="w-10" />
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <Heart className="h-[18px] w-[18px]" aria-hidden />
+              </span>
+              <h1 className="truncate text-base font-semibold leading-tight">{title}</h1>
             </div>
           </div>
-        </header>
 
-        <main className={cn("flex-1 overflow-y-auto", "pb-20 md:pb-6")}>{children}</main>
-
-        {/* Mobile bottom navigation */}
-        <nav className="fixed bottom-0 left-0 right-0 z-50 md:hidden">
-          <div className="glass border-t border-border/70 shadow-[0_-10px_30px_-18px_hsl(var(--foreground)/0.25)]">
-            <div className="flex items-center justify-around pb-safe-bottom px-2">
-            {navItems.map((item) => {
-              const isActive = activeTo === item.to;
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className={cn(
-                    "relative flex flex-col items-center justify-center py-2.5 px-2 min-w-[64px] tap-target transition-all duration-200",
-                    isActive ? "text-primary" : "text-muted-foreground hover:text-foreground",
-                  )}
-                  aria-current={isActive ? "page" : undefined}
-                >
-                  <span
+          <nav className="px-3 pb-2.5" aria-label="Matrimony sections">
+            <div className="grid grid-cols-4 gap-1 rounded-2xl bg-muted p-1">
+              {navItems.map((item) => {
+                const isActive = activeTo === item.to;
+                const Icon = item.icon;
+                const count = badgeFor(item.to);
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "absolute top-0 left-1/2 -translate-x-1/2 h-1 w-10 rounded-b-full transition-all duration-200",
-                      isActive ? "bg-primary" : "bg-transparent",
-                    )}
-                    aria-hidden="true"
-                  />
-                  <div
-                    className={cn(
-                      "relative rounded-2xl transition-all duration-200 px-3 py-2",
-                      isActive ? "bg-primary/10 ring-1 ring-primary/15" : "bg-transparent",
+                      "press relative flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isActive
+                        ? "bg-card text-primary shadow-sm"
+                        : "text-muted-foreground active:bg-card/60",
                     )}
                   >
-                    <Icon className={cn("h-[22px] w-[22px] transition-all duration-200", isActive ? "scale-110 -translate-y-[1px]" : "")} />
-                  </div>
-                  <span className={cn("text-[10.5px] leading-none font-medium mt-1 transition-all duration-200", isActive && "font-semibold")}>{item.label}</span>
-                </Link>
-              );
-            })}
+                    <span className="relative">
+                      <Icon className="h-[18px] w-[18px]" aria-hidden />
+                      {count > 0 && (
+                        <span
+                          className="absolute -right-2.5 -top-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-bold leading-none text-secondary-foreground"
+                          aria-label={`${count} pending ${count === 1 ? "interest" : "interests"}`}
+                        >
+                          {badgeText(count)}
+                        </span>
+                      )}
+                    </span>
+                    <span className={cn("w-full truncate text-center text-[11px] leading-none", isActive ? "font-semibold" : "font-medium")}>
+                      {item.label}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
-          </div>
-        </nav>
+          </nav>
+        </header>
+
+        <main className="min-h-0 flex-1 overflow-y-auto pb-safe-bottom md:pb-6">{children}</main>
       </div>
     </div>
   );
 }
-

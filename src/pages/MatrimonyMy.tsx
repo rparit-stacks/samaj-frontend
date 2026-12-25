@@ -1,178 +1,192 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { Eye, Heart, HeartHandshake, Pencil, Plus, ShieldOff, Settings2, Star, Users } from "lucide-react";
 import { MatrimonyLayout } from "@/components/layout/MatrimonyLayout";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Heart, Loader2, Pencil, Settings2, Eye, Star, ShieldOff } from "lucide-react";
-import { matrimonyApi } from "@/lib/api";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { matrimonyApi, type MatrimonyProfileSummaryItem } from "@/lib/api";
+import { MyProfilesSkeleton } from "@/components/matrimony/form-parts";
+import { STATUS_LABEL } from "@/components/matrimony/form-state";
+import { cn } from "@/lib/utils";
+
+const STATUS_TONE: Record<string, string> = {
+  ACTIVE: "bg-success/10 text-success",
+  DRAFT: "bg-warning/15 text-foreground",
+  PAUSED: "bg-muted text-muted-foreground",
+  ARCHIVED: "bg-muted text-muted-foreground",
+};
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function ProfileCard({ p, index }: { p: MatrimonyProfileSummaryItem; index: number }) {
+  const isDraft = p.status === "DRAFT";
+  const pct = Math.max(0, Math.min(100, p.completionPercent));
+  const actionCls = "press h-11 gap-1.5 px-2";
+  return (
+    <li className="rise-in" style={{ "--i": index } as React.CSSProperties}>
+      <div className="space-y-4 rounded-2xl border border-border/60 bg-card p-4 shadow-card">
+        <div className="flex items-center gap-3">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-lg font-semibold text-primary" aria-hidden>
+            {initials(p.displayName) || <Heart className="h-6 w-6" />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-semibold">{p.displayName}</p>
+            <p className="truncate text-sm text-muted-foreground">
+              {p.profileSubject === "RELATIVE" ? `For ${p.relativeRelation?.trim() || "someone else"}` : "For myself"}
+            </p>
+          </div>
+          <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold", STATUS_TONE[p.status] ?? "bg-muted text-muted-foreground")}>
+            {STATUS_LABEL[p.status] ?? p.status}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex justify-between text-sm text-muted-foreground">
+            <span>{isDraft ? `Draft, step ${Math.min(p.draftStep, 6)} of 6` : "Profile completion"}</span>
+            <span className="font-medium tabular-nums text-foreground">{pct}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Profile completion">
+            <div className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-300 ease-out" style={{ transform: `scaleX(${pct / 100})` }} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <Button variant={isDraft ? "default" : "outline"} className={actionCls} asChild>
+            <Link to={`/matrimony/profile/${p.id}/edit`}>
+              <Pencil className="h-4 w-4" aria-hidden />
+              {isDraft ? "Continue" : "Edit"}
+            </Link>
+          </Button>
+          <Button variant="outline" className={actionCls} asChild>
+            <Link to={`/matrimony/${p.id}`}>
+              <Eye className="h-4 w-4" aria-hidden />
+              Preview
+            </Link>
+          </Button>
+          <Button variant="outline" className={actionCls} asChild>
+            <Link to={`/matrimony/profile/${p.id}/settings`}>
+              <Settings2 className="h-4 w-4" aria-hidden />
+              Settings
+            </Link>
+          </Button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function StatTile({ to, title, value, icon: Icon }: { to: string; title: string; value: number; icon: typeof Heart }) {
+  return (
+    <Link
+      to={to}
+      className={cn(
+        "press-sm flex h-20 min-w-0 items-center gap-3 rounded-2xl border border-border/60 bg-card px-3 shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        value === 0 && "opacity-70"
+      )}
+    >
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+        <Icon className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-xl font-bold leading-tight tabular-nums">{value}</span>
+        <span className="block truncate text-sm leading-tight text-muted-foreground">{title}</span>
+      </span>
+    </Link>
+  );
+}
 
 export default function MatrimonyMy() {
-  const { data, isLoading } = useQuery({
+  const navigate = useNavigate();
+  const meQ = useQuery({
     queryKey: ["matrimony-me"],
     queryFn: () => matrimonyApi.meSummary(),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 
-  const { data: dash, isLoading: dashLoading } = useQuery({
+  const hasProfiles = (meQ.data?.profiles.length ?? 0) > 0;
+  // Activity only matters once a profile exists, so a new user triggers one request, not two.
+  const dashQ = useQuery({
     queryKey: ["matrimony-dashboard"],
     queryFn: () => matrimonyApi.dashboard(),
+    enabled: hasProfiles,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
+
+  const dash = dashQ.data;
+  const stats = dash
+    ? [
+        { title: "Interests sent", value: dash.interestsSent, icon: Heart },
+        { title: "Interests received", value: dash.interestsReceived, icon: HeartHandshake },
+        { title: "Matches", value: dash.interestsAccepted, icon: Users },
+        { title: "Profile views", value: dash.profileViewsTotal, icon: Eye },
+        { title: "Shortlist", value: dash.shortlistCount, icon: Star },
+        { title: "Blocked", value: dash.blockedUsersCount, icon: ShieldOff },
+      ].filter((s) => typeof s.value === "number")
+    : [];
 
   return (
     <MatrimonyLayout title="My matrimony profiles">
-      <div className="p-4 md:p-6 max-w-lg mx-auto space-y-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <Heart className="h-8 w-8 text-pink-500" />
-            <h1 className="text-2xl font-bold">My profiles</h1>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/matrimony/dashboard">Dashboard</Link>
-            </Button>
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/matrimony/chats">Chats</Link>
-            </Button>
-            <Button asChild size="sm" className="bg-pink-600">
-              <Link to="/matrimony/profile/new">New</Link>
-            </Button>
-          </div>
-        </div>
+      <div className="mx-auto max-w-2xl space-y-5 p-4 pb-8 md:p-6">
+        {meQ.isLoading ? (
+          <MyProfilesSkeleton />
+        ) : meQ.isError ? (
+          <ErrorState error={meQ.error} onRetry={() => meQ.refetch()} retrying={meQ.isRefetching} compact />
+        ) : !hasProfiles ? (
+          <EmptyState
+            icon="heart"
+            title="Create your profile"
+            description="Create a profile to browse matches and receive interests. You can save it as a draft and finish later."
+            action={{ label: "Create profile", onClick: () => navigate("/matrimony/profile/new") }}
+          />
+        ) : (
+          <>
+            <section aria-label="Your profiles" className="space-y-3">
+              <ul className="space-y-4">
+                {meQ.data!.profiles.map((p, i) => (
+                  <ProfileCard key={p.id} p={p} index={Math.min(i, 8)} />
+                ))}
+              </ul>
+              <Button variant="outline" className="press h-12 w-full gap-2" asChild>
+                <Link to="/matrimony/profile/new">
+                  <Plus className="h-4 w-4" aria-hidden />
+                  Add another profile
+                </Link>
+              </Button>
+            </section>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          {dashLoading ? (
-            <div className="sm:col-span-2 flex justify-center py-10">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <Heart className="h-4 w-4 text-pink-500" />
-                    Interests sent
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.interestsSent ?? 0}</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <Heart className="h-4 w-4 text-rose-500" />
-                    Interests received
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.interestsReceived ?? 0}</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">Matches (accepted)</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.interestsAccepted ?? 0}</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <Eye className="h-4 w-4" />
-                    Profile views
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.profileViewsTotal ?? 0}</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <Star className="h-4 w-4 text-amber-500" />
-                    Shortlist
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.shortlistCount ?? 0}</p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <ShieldOff className="h-4 w-4" />
-                    Blocked users
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold">{dash?.blockedUsersCount ?? 0}</p>
-                </CardContent>
-              </Card>
-            </>
-          )}
-        </div>
-
-        {isLoading && (
-          <div className="flex justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
-        )}
-
-        {!isLoading && data?.profiles.length === 0 && (
-          <p className="text-muted-foreground text-center py-8">
-            No matrimony profile yet.{" "}
-            <Link to="/matrimony/profile/new" className="text-pink-600 underline">
-              Create one
-            </Link>
-          </p>
-        )}
-
-        <ul className="space-y-4">
-          {data?.profiles.map((p) => (
-            <li key={p.id} className="rounded-2xl border bg-card p-4 shadow-sm space-y-3">
-              <div className="flex justify-between gap-2">
-                <div>
-                  <p className="font-semibold">{p.displayName}</p>
-                  <p className="text-xs text-muted-foreground capitalize">
-                    {p.status.toLowerCase().replace("_", " ")} · step {p.draftStep}
-                  </p>
+            <section aria-label="Activity" className="space-y-3">
+              {dashQ.isLoading ? (
+                <div className="grid grid-cols-2 gap-3" role="status" aria-label="Loading activity">
+                  {[0, 1, 2, 3].map((i) => (
+                    <Skeleton key={i} className="h-20 rounded-2xl" />
+                  ))}
                 </div>
-              </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Completion</span>
-                  <span>{p.completionPercent}%</span>
-                </div>
-                <Progress value={p.completionPercent} className="h-2" />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" className="gap-1" asChild>
-                  <Link to={`/matrimony/${p.id}`}>
-                    <Eye className="h-3.5 w-3.5" />
-                    Preview
-                  </Link>
-                </Button>
-                <Button variant="outline" size="sm" className="gap-1" asChild>
-                  <Link to={`/matrimony/profile/${p.id}/edit`}>
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit wizard
-                  </Link>
-                </Button>
-                <Button variant="outline" size="sm" className="gap-1" asChild>
-                  <Link to={`/matrimony/profile/${p.id}/settings`}>
-                    <Settings2 className="h-3.5 w-3.5" />
-                    Settings
-                  </Link>
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-
-        <Button variant="ghost" className="w-full" asChild>
-          <Link to="/matrimony">Back to matrimony</Link>
-        </Button>
+              ) : dashQ.isError ? (
+                <ErrorState error={dashQ.error} onRetry={() => dashQ.refetch()} retrying={dashQ.isRefetching} compact />
+              ) : stats.length > 0 ? (
+                <>
+                  <h2 className="px-1 text-base font-semibold">Activity</h2>
+                  <div className="grid grid-cols-2 gap-3">
+                    {stats.map((s) => (
+                      <StatTile key={s.title} to="/matrimony/dashboard" title={s.title} value={s.value} icon={s.icon} />
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </section>
+          </>
+        )}
       </div>
     </MatrimonyLayout>
   );

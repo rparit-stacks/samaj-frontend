@@ -39,7 +39,7 @@ interface Props {
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 
-/** Call / WhatsApp / Email actions rendered as real links (safe inside cards, large tap targets). */
+/** Call / WhatsApp / Email actions rendered as real links (safe inside cards, 44 px+ tap targets). */
 export function ContactActions({ contacts, variant = "icon", className }: Props) {
   const items = [
     contacts.phone && {
@@ -47,7 +47,7 @@ export function ContactActions({ contacts, variant = "icon", className }: Props)
       label: "Call",
       href: `tel:${contacts.phone.replace(/[^\d+]/g, "")}`,
       icon: Phone,
-      tone: "text-primary bg-primary/10 hover:bg-primary/20",
+      tone: "text-primary bg-primary/10 active:bg-primary/20",
     },
     contacts.whatsapp && {
       key: "whatsapp",
@@ -55,14 +55,14 @@ export function ContactActions({ contacts, variant = "icon", className }: Props)
       href: `https://wa.me/${toWhatsAppNumber(contacts.whatsapp)}`,
       icon: MessageCircle,
       external: true,
-      tone: "text-green-700 bg-green-500/10 hover:bg-green-500/20",
+      tone: "text-success bg-success/10 active:bg-success/20",
     },
     contacts.email && {
       key: "email",
       label: "Email",
       href: `mailto:${contacts.email}`,
       icon: Mail,
-      tone: "text-primary bg-primary/10 hover:bg-primary/20",
+      tone: "text-accent bg-accent/10 active:bg-accent/20",
     },
   ].filter(Boolean) as Array<{
     key: string; label: string; href: string; icon: typeof Phone; external?: boolean; tone: string;
@@ -71,7 +71,9 @@ export function ContactActions({ contacts, variant = "icon", className }: Props)
   if (items.length === 0) return null;
 
   return (
-    <div className={cn(variant === "full" ? "grid grid-cols-3 gap-2" : "flex gap-2", className)}>
+    <div className={cn(variant === "full" ? "grid gap-2" : "flex gap-2", className)}
+      style={variant === "full" ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined}
+    >
       {items.map(({ key, label, href, icon: Icon, external, tone }) => (
         <a
           key={key}
@@ -81,14 +83,15 @@ export function ContactActions({ contacts, variant = "icon", className }: Props)
           aria-label={label}
           title={label}
           className={cn(
-            "inline-flex items-center justify-center rounded-full font-medium transition-colors",
+            "press inline-flex select-none items-center justify-center font-medium",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             variant === "full"
-              ? "min-h-12 flex-col gap-1 rounded-xl px-2 py-2 text-xs sm:flex-row sm:gap-2 sm:text-sm"
-              : "h-10 w-10",
+              ? "min-h-14 flex-col gap-1 rounded-2xl px-2 py-2 text-xs font-semibold sm:flex-row sm:gap-2 sm:text-sm"
+              : "h-11 w-11 rounded-full",
             tone,
           )}
         >
-          <Icon className={variant === "full" ? "h-5 w-5" : "h-4 w-4"} />
+          <Icon className={variant === "full" ? "h-5 w-5" : "h-[18px] w-[18px]"} />
           {variant === "full" && <span>{label}</span>}
         </a>
       ))}

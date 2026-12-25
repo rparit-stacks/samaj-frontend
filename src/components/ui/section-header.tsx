@@ -14,28 +14,28 @@ interface SectionHeaderProps {
   children?: ReactNode;
 }
 
-export function SectionHeader({ 
-  title, 
-  subtitle, 
-  action, 
+export function SectionHeader({
+  title,
+  subtitle,
+  action,
   className,
-  children 
+  children,
 }: SectionHeaderProps) {
   return (
-    <div className={cn("flex items-center justify-between", className)}>
-      <div>
-        <h2 className="text-lg md:text-xl font-semibold text-foreground">{title}</h2>
+    <div className={cn("flex items-center justify-between gap-3", className)}>
+      <div className="min-w-0">
+        <h2 className="text-xl md:text-2xl font-bold tracking-tight text-foreground truncate">{title}</h2>
         {subtitle && (
-          <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>
+          <p className="text-sm text-muted-foreground mt-0.5 line-clamp-2">{subtitle}</p>
         )}
       </div>
       {action && (
-        <Link 
+        <Link
           to={action.to}
-          className="flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/80 transition-colors"
+          className="press -mr-2 inline-flex min-h-[44px] shrink-0 items-center gap-0.5 rounded-xl px-3 text-sm font-semibold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {action.label}
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-4 w-4" aria-hidden />
         </Link>
       )}
       {children}

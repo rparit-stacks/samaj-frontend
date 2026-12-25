@@ -48,7 +48,7 @@
     --warning-foreground: 20 25% 12%;
 
     --border: 30 15% 88%;
-    --input: 30 15% 88%;
+    --input: 28 14% 74%;
     --ring: 345 65% 30%;
 
     --radius: 0.75rem;
@@ -280,6 +280,32 @@
   }
 
   /* Tap target size for accessibility */
+  /* Native-app feel: instant, springy press feedback (add to any tappable card/button) */
+  .press,
+  .press-sm {
+    transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 140ms ease,
+      box-shadow 140ms ease, background-color 140ms ease;
+  }
+  .press:active { transform: scale(0.97); }
+  .press-sm:active { transform: scale(0.985); }
+
+  /* Gentle entrance for content that appears after loading. Stagger with style={{ "--i": index }} */
+  .rise-in {
+    animation: riseIn 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: calc(var(--i, 0) * 45ms);
+  }
+  @keyframes riseIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .press:active,
+    .press-sm:active { transform: none; }
+    .rise-in { animation: none; }
+    .skeleton-shimmer::after { animation: none; }
+  }
+
   .tap-target {
     min-height: 44px;
     min-width: 44px;
@@ -503,5 +529,16 @@
   /* Larger tap targets on auth CTAs */
   .auth-cta {
     min-height: 56px;
+  }
+}
+
+
+/* Touch feel for the app: no grey flash on tap, no double-tap-to-zoom delay */
+@layer base {
+  a, button, [role="button"], [role="tab"], label, input, select, textarea, summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+  a, button, [role="button"], [role="tab"], summary {
+    touch-action: manipulation;
   }
 }

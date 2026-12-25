@@ -5,10 +5,10 @@ import { cn } from "@/lib/utils";
 export function NewsCardSkeleton({ variant = "default" }: { variant?: "default" | "compact" | "featured" }) {
   if (variant === "compact") {
     return (
-      <div className="flex items-start gap-3 p-3 rounded-xl bg-card">
-        <Skeleton className="w-16 h-16 rounded-lg" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-4 w-20" />
+      <div className="flex items-start gap-3 p-3 rounded-2xl bg-card border border-border/60">
+        <Skeleton className="w-16 h-16 rounded-xl" />
+        <div className="flex-1 min-w-0 space-y-2">
+          <Skeleton className="h-5 w-20 rounded-full" />
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-3 w-24" />
         </div>
@@ -18,7 +18,7 @@ export function NewsCardSkeleton({ variant = "default" }: { variant?: "default" 
 
   if (variant === "featured") {
     return (
-      <div className="rounded-2xl overflow-hidden bg-card shadow-card">
+      <div className="rounded-2xl overflow-hidden bg-card border border-border/60 shadow-card">
         <Skeleton className="aspect-video w-full" />
         <div className="p-4 md:p-5 space-y-3">
           <div className="flex gap-2">
@@ -34,9 +34,9 @@ export function NewsCardSkeleton({ variant = "default" }: { variant?: "default" 
   }
 
   return (
-    <div className="flex gap-4 p-4 rounded-2xl bg-card shadow-card">
+    <div className="flex gap-3 md:gap-4 p-3 md:p-4 rounded-2xl bg-card border border-border/60 shadow-card">
       <Skeleton className="w-24 h-24 md:w-32 md:h-32 rounded-xl flex-shrink-0" />
-      <div className="flex-1 space-y-3">
+      <div className="flex-1 min-w-0 space-y-3">
         <div className="flex gap-2">
           <Skeleton className="h-5 w-16 rounded-full" />
           <Skeleton className="h-5 w-12 rounded-full" />
@@ -53,8 +53,8 @@ export function NewsCardSkeleton({ variant = "default" }: { variant?: "default" 
 export function EventCardSkeleton({ variant = "default" }: { variant?: "default" | "compact" | "calendar" }) {
   if (variant === "compact") {
     return (
-      <div className="flex items-center gap-3 p-3 rounded-xl bg-card">
-        <Skeleton className="w-12 h-12 rounded-xl" />
+      <div className="flex items-center gap-3 p-3 rounded-2xl bg-card border border-border/60">
+        <Skeleton className="w-12 h-12 rounded-xl shrink-0" />
         <div className="flex-1 space-y-2">
           <Skeleton className="h-4 w-3/4" />
           <Skeleton className="h-3 w-1/2" />
@@ -74,7 +74,7 @@ export function EventCardSkeleton({ variant = "default" }: { variant?: "default"
   }
 
   return (
-    <div className="rounded-2xl overflow-hidden bg-card shadow-card">
+    <div className="rounded-2xl overflow-hidden bg-card border border-border/60 shadow-card">
       <Skeleton className="aspect-[2/1] w-full" />
       <div className="p-4 md:p-5 space-y-3">
         <div className="flex gap-2">
@@ -87,9 +87,9 @@ export function EventCardSkeleton({ variant = "default" }: { variant?: "default"
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-2/3" />
         </div>
-        <div className="flex gap-2 pt-2">
-          <Skeleton className="h-9 flex-1" />
-          <Skeleton className="h-9 w-24" />
+        <div className="flex gap-3 pt-1">
+          <Skeleton className="h-11 flex-1 rounded-xl" />
+          <Skeleton className="h-11 w-24 rounded-xl" />
         </div>
       </div>
     </div>
@@ -100,8 +100,8 @@ export function EventCardSkeleton({ variant = "default" }: { variant?: "default"
 export function MemberCardSkeleton({ variant = "default" }: { variant?: "default" | "compact" | "grid" }) {
   if (variant === "compact") {
     return (
-      <div className="flex items-center gap-3 p-3 rounded-xl bg-card">
-        <Skeleton className="h-10 w-10 rounded-full" />
+      <div className="flex items-center gap-3 p-3 rounded-2xl bg-card border border-border/60">
+        <Skeleton className="h-10 w-10 rounded-full shrink-0" />
         <div className="flex-1 space-y-2">
           <Skeleton className="h-4 w-32" />
           <Skeleton className="h-3 w-24" />
@@ -113,7 +113,7 @@ export function MemberCardSkeleton({ variant = "default" }: { variant?: "default
 
   if (variant === "grid") {
     return (
-      <div className="p-4 rounded-2xl bg-card shadow-card text-center">
+      <div className="p-4 rounded-2xl bg-card border border-border/60 shadow-card text-center">
         <Skeleton className="h-20 w-20 rounded-full mx-auto mb-3" />
         <Skeleton className="h-5 w-24 mx-auto mb-2" />
         <Skeleton className="h-4 w-20 mx-auto mb-1" />
@@ -124,7 +124,7 @@ export function MemberCardSkeleton({ variant = "default" }: { variant?: "default
   }
 
   return (
-    <div className="flex gap-4 p-4 rounded-2xl bg-card shadow-card">
+    <div className="flex gap-3 md:gap-4 p-3 md:p-4 rounded-2xl bg-card border border-border/60 shadow-card">
       <Skeleton className="h-16 w-16 rounded-full flex-shrink-0" />
       <div className="flex-1 space-y-3">
         <div className="flex justify-between">
@@ -150,11 +150,15 @@ export function MemberCardSkeleton({ variant = "default" }: { variant?: "default
 // Stat Card Skeleton
 export function StatCardSkeleton() {
   return (
-    <div className="p-4 rounded-2xl bg-card shadow-card">
-      <Skeleton className="h-10 w-10 rounded-lg mb-3" />
-      <Skeleton className="h-8 w-20 mb-2" />
-      <Skeleton className="h-4 w-24 mb-1" />
-      <Skeleton className="h-3 w-16" />
+    <div className="p-4 md:p-5 rounded-2xl bg-card border border-border/60 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-8 w-16" />
+          <Skeleton className="h-3 w-20" />
+        </div>
+        <Skeleton className="h-10 w-10 rounded-xl shrink-0" />
+      </div>
     </div>
   );
 }
@@ -209,13 +213,13 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <div className="space-y-3">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="flex items-center gap-4 p-4 rounded-xl bg-card">
-          <Skeleton className="h-12 w-12 rounded-full" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-4 w-48" />
-            <Skeleton className="h-3 w-32" />
+        <div key={i} className="flex items-center gap-4 p-4 rounded-2xl bg-card border border-border/60">
+          <Skeleton className="h-12 w-12 rounded-full shrink-0" />
+          <div className="flex-1 min-w-0 space-y-2">
+            <Skeleton className="h-4 w-2/3 max-w-48" />
+            <Skeleton className="h-3 w-1/2 max-w-32" />
           </div>
-          <Skeleton className="h-8 w-20" />
+          <Skeleton className="h-8 w-20 shrink-0" />
         </div>
       ))}
     </div>

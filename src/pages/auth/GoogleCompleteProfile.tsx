@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { ArrowLeft, User, Phone } from "lucide-react";
+import { User, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { googleApi } from "@/lib/api";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Form, FormControl, FormField, FormItem, FormMessage } from "@/components/ui/form";
+import { Form, FormControl, FormField, FormItem } from "@/components/ui/form";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { AuthField } from "@/components/auth/AuthField";
 import { GoogleIcon } from "@/components/auth/GoogleIcon";
-import { BrandLogo } from "@/components/BrandLogo";
+import { FlowButton } from "@/components/auth/flow-Button";
+import { FlowFormAlert } from "@/components/auth/flow-FormAlert";
+import { FlowStatusScreen } from "@/components/auth/flow-StatusScreen";
+import { flowErrorText } from "@/components/auth/flow-errors";
 
 interface LocationState {
   tempToken?: string;
@@ -38,6 +40,8 @@ export default function GoogleCompleteProfile() {
   const { completeSession, isAuthenticated, isLoading: authLoading } = useAuth();
   const state = location.state as LocationState | null;
   const [isLoading, setIsLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const phoneRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -53,11 +57,13 @@ export default function GoogleCompleteProfile() {
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: useMemo(() => ({ name: state?.name ?? "", phone: "" }), [state?.name]),
-    mode: "onSubmit",
+    mode: "onTouched",
   });
 
   const handleSubmit = async (values: FormValues) => {
-    if (!state?.tempToken) return;
+    if (!state?.tempToken || busyRef.current) return;
+    busyRef.current = true;
+    setFormError(null);
     setIsLoading(true);
     try {
       const auth = await googleApi.completeSignup({
@@ -69,143 +75,137 @@ export default function GoogleCompleteProfile() {
       toast.success("Welcome to Samaj!");
       navigate("/", { replace: true });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create account");
+      setFormError(flowErrorText(err, "Could not create your account. Please try again."));
     } finally {
+      busyRef.current = false;
       setIsLoading(false);
     }
   };
 
-  if (authLoading || !state?.tempToken) {
+  if (authLoading) {
     return (
-      <AuthShell footer={null}>
-        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 animate-fade-in">
-          <div className="h-10 w-10 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-        </div>
-      </AuthShell>
+      <FlowStatusScreen
+        state="progress"
+        title="Checking your session"
+        message="One moment please."
+      />
     );
   }
 
-  return (
-    <AuthShell>
-      <div className="pt-4 animate-slide-up">
-        <div className="flex items-center gap-2.5 mb-8">
-          <button
-            type="button"
-            onClick={() => navigate("/login", { replace: true })}
-            className="tap-target inline-flex items-center justify-center -ml-2 rounded-xl text-primary hover:bg-primary/10 transition-colors"
-            aria-label="Go back"
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <BrandLogo className="h-8 w-8" rounded="xl" />
-          <span className="text-sm font-bold tracking-[0.18em] text-primary uppercase">Samaj</span>
-        </div>
+  if (!state?.tempToken) {
+    // The effect above sends the user back to sign in; show why while it happens.
+    return (
+      <FlowStatusScreen
+        state="error"
+        title="Google sign-in expired"
+        message="Start again from the sign-in screen to continue with Google."
+        actions={
+          <FlowButton type="button" onClick={() => navigate("/login", { replace: true })}>
+            Back to sign in
+          </FlowButton>
+        }
+      />
+    );
+  }
 
-        <div className="rounded-2xl bg-muted/60 p-4 flex items-center gap-4">
-          {state.picture ? (
-            <img
-              src={state.picture}
-              alt="Google profile"
-              className="h-14 w-14 rounded-full object-cover shrink-0"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="h-14 w-14 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xl shrink-0">
-              {(state.name || state.email || "G").charAt(0).toUpperCase()}
-            </div>
-          )}
-          <div className="min-w-0">
-            <p className="font-semibold text-foreground truncate">{state.name || "Google User"}</p>
-            <p className="text-sm text-muted-foreground truncate">{state.email}</p>
-            <div className="mt-1 inline-flex items-center gap-1.5">
-              <GoogleIcon className="h-3.5 w-3.5 shrink-0" />
-              <span className="text-[11px] text-muted-foreground font-medium">Signed in with Google</span>
-            </div>
+  const displayName = state.name || "Google user";
+
+  return (
+    <AuthShell
+      title="Complete your profile"
+      subtitle="Just a few more details to set up your Samaj account."
+      onBack={() => navigate("/login", { replace: true })}
+      backLabel="Back to sign in"
+    >
+      <div className="flex items-center gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
+        {state.picture ? (
+          <img
+            src={state.picture}
+            alt={`${displayName} profile photo`}
+            className="h-14 w-14 shrink-0 rounded-full object-cover"
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          <div
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xl font-bold text-primary"
+            aria-hidden="true"
+          >
+            {(state.name || state.email || "G").charAt(0).toUpperCase()}
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-foreground">{displayName}</p>
+          {state.email ? <p className="truncate text-sm text-muted-foreground">{state.email}</p> : null}
+          <div className="mt-1 inline-flex items-center gap-1.5">
+            <GoogleIcon className="h-4 w-4 shrink-0" />
+            <span className="text-sm text-muted-foreground">Signed in with Google</span>
           </div>
         </div>
-
-        <div className="mt-8">
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
-            Complete your profile
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Just a few more details to set up your Samaj account.
-          </p>
-        </div>
-
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(handleSubmit)} className="mt-8 space-y-4" noValidate>
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormControl>
-                    <AuthField
-                      {...field}
-                      label="Full Name"
-                      autoComplete="name"
-                      placeholder="Your name"
-                      leadingIcon={<User />}
-                      error={form.formState.errors.name?.message}
-                      enterKeyHint="next"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          phoneRef.current?.focus();
-                        }
-                      }}
-                    />
-                  </FormControl>
-                  <FormMessage className="sr-only" />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="phone"
-              render={({ field }) => (
-                <FormItem>
-                  <FormControl>
-                    <AuthField
-                      {...field}
-                      ref={(el) => {
-                        phoneRef.current = el;
-                        field.ref(el);
-                      }}
-                      label="Phone (optional)"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      placeholder="+91 98765 43210"
-                      leadingIcon={<Phone />}
-                      error={form.formState.errors.phone?.message}
-                      enterKeyHint="done"
-                    />
-                  </FormControl>
-                  <FormMessage className="sr-only" />
-                </FormItem>
-              )}
-            />
-
-            <Button
-              type="submit"
-              disabled={isLoading}
-              className="w-full h-14 text-base font-semibold rounded-2xl auth-cta mt-2"
-            >
-              {isLoading ? (
-                <span className="flex items-center gap-2">
-                  <div className="h-4 w-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                  Creating account…
-                </span>
-              ) : (
-                "Join Samaj"
-              )}
-            </Button>
-          </form>
-        </Form>
       </div>
+
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(handleSubmit)} className="mt-6 space-y-5" noValidate>
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem className="space-y-0">
+                <FormControl>
+                  <AuthField
+                    {...field}
+                    label="Full name"
+                    autoComplete="name"
+                    autoCapitalize="words"
+                    placeholder="e.g. Rahul Suryavanshi"
+                    leadingIcon={<User />}
+                    error={form.formState.errors.name?.message}
+                    enterKeyHint="next"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        phoneRef.current?.focus();
+                      }
+                    }}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="phone"
+            render={({ field }) => (
+              <FormItem className="space-y-0">
+                <FormControl>
+                  <AuthField
+                    {...field}
+                    ref={(el) => {
+                      phoneRef.current = el;
+                      field.ref(el);
+                    }}
+                    label="Phone"
+                    optional
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="e.g. +91 98765 43210"
+                    leadingIcon={<Phone />}
+                    error={form.formState.errors.phone?.message}
+                    enterKeyHint="done"
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+
+          <FlowFormAlert message={formError} />
+
+          <FlowButton type="submit" loading={isLoading} loadingLabel="Creating account…">
+            Join Samaj
+          </FlowButton>
+        </form>
+      </Form>
     </AuthShell>
   );
 }

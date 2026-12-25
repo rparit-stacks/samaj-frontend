@@ -1,255 +1,163 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ShareDialog } from "@/components/dialogs/ShareDialog";
 import { ExamDocumentsList } from "@/components/dialogs/ExamDocumentsList";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  GraduationCap, Calendar, Clock, ExternalLink,
-  Bell, CheckCircle, Share2, Bookmark, Loader2, AlertCircle, ListChecks, ChevronDown,
+  Bell, Bookmark, CheckCircle2, ChevronDown, ExternalLink, FileText, Info, ListChecks, Loader2, RefreshCw, Share2, CalendarClock,
 } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { examsApi, type ExamDto } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import type { ExamDto } from "@/lib/api";
 import type { ExamPaperDocument } from "@/types/examPaper";
+import { DeadlineChip, PdfChip, TypeChip } from "@/components/exams/ExamParts";
+import { daysUntil, deadlineOf, formatDateLong } from "@/components/exams/exam-utils";
+import { useExamToggles } from "@/components/exams/useExamToggles";
 
 interface ExamDetailDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   exam?: ExamDto;
+  /** Full detail (paper, documents) is still loading; the list snapshot is shown meanwhile. */
+  detailLoading?: boolean;
+  detailError?: boolean;
+  onRetryDetail?: () => void;
 }
 
-function formatDate(iso: string | null) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+function Section({ icon: Icon, title, children }: { icon: typeof Info; title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="flex items-center gap-2.5 text-base font-semibold">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
+          <Icon className="h-4 w-4" />
+        </span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
 }
 
-function formatDateWithDay(iso: string | null) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("en-IN", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-    year: "numeric"
-  });
-}
+const footerIconBtn =
+  "press flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-[1.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
 
-function daysUntil(iso: string | null): number | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  d.setHours(0, 0, 0, 0);
-  const diff = d.getTime() - today.getTime();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
-}
-
-export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogProps) {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
+export function ExamDetailDialog({ open, onOpenChange, exam, detailLoading, detailError, onRetryDetail }: ExamDetailDialogProps) {
   const [shareOpen, setShareOpen] = useState(false);
-
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!exam) throw new Error("No exam");
-      if (exam.saved) return examsApi.unsave(exam.id);
-      return examsApi.save(exam.id);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["exams"] });
-      toast({
-        title: exam?.saved ? "Removed from saved" : "Added to saved exams",
-      });
-    },
-    onError: (e) => {
-      toast({
-        title: "Action failed",
-        description: e instanceof Error ? e.message : "Try again",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const alertMutation = useMutation({
-    mutationFn: async () => {
-      if (!exam) throw new Error("No exam");
-      if (exam.alertEnabled) return examsApi.disableAlert(exam.id);
-      return examsApi.enableAlert(exam.id);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["exams"] });
-      toast({
-        title: exam?.alertEnabled ? "Alert disabled" : "Alert enabled",
-        description: "You'll receive notifications about this exam",
-      });
-    },
-    onError: (e) => {
-      toast({
-        title: "Action failed",
-        description: e instanceof Error ? e.message : "Try again",
-        variant: "destructive",
-      });
-    },
-  });
+  const { toggleSave, toggleAlert, isPending } = useExamToggles();
 
   if (!exam) return null;
 
-  const daysLeft = daysUntil(exam.lastDate);
-  const isClosing = daysLeft !== null && daysLeft <= 7 && daysLeft > 0;
-  const isClosed = daysLeft !== null && daysLeft <= 0;
+  const deadline = deadlineOf(exam);
+  const closed = deadline?.closed ?? false;
+  const docs = exam.documents ?? [];
+  const paper = exam.paper as ExamPaperDocument | undefined | null;
+  const paperSections = paper?.sections ?? [];
+
+  const timeline = [
+    { key: "notification", label: "Notification released", iso: exam.notificationDate },
+    { key: "last", label: "Last date to apply", iso: exam.lastDate },
+    { key: "exam", label: "Exam date", iso: exam.examDate },
+  ]
+    .filter((t) => !!formatDateLong(t.iso))
+    .sort((a, b) => new Date(a.iso!).getTime() - new Date(b.iso!).getTime());
+
+  const savePending = isPending("save", exam.id);
+  const alertPending = isPending("alert", exam.id);
+  const shareUrl = `${window.location.origin}/exams?examId=${encodeURIComponent(exam.id)}`;
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[calc(100vw-1.25rem)] max-w-[calc(100vw-1.25rem)] sm:max-w-2xl sm:w-full max-h-[min(90vh,100dvh)] overflow-y-auto overflow-x-hidden p-4 pb-safe-bottom sm:p-6 rounded-xl sm:rounded-lg gap-0 sm:gap-4">
-        {/* Header */}
-        <div className="space-y-3">
-          <DialogHeader className="p-0">
-            <DialogTitle className="flex items-start gap-3 text-lg sm:text-xl">
-              <GraduationCap className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-              <span className="leading-tight">{exam.title}</span>
-            </DialogTitle>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogHeader className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <TypeChip type={exam.type} />
+              <DeadlineChip exam={exam} />
+              <PdfChip count={docs.length} />
+            </div>
+            <DialogTitle className="text-xl leading-snug">{exam.title}</DialogTitle>
+            <DialogDescription className="sr-only">Exam details, important dates and documents</DialogDescription>
           </DialogHeader>
 
-          {/* Badges */}
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="outline" className="capitalize">
-              {exam.type}
-            </Badge>
-            {exam.expired && (
-              <Badge className="bg-red-100 text-red-700">Expired</Badge>
-            )}
-            {isClosing && !isClosed && daysLeft && (
-              <Badge className="bg-amber-100 text-amber-700 flex items-center gap-1">
-                <AlertCircle className="h-3 w-3" />
-                {daysLeft} days left
-              </Badge>
-            )}
-            {isClosed && (
-              <Badge className="bg-gray-100 text-gray-700">Closed</Badge>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-6">
-          {/* Important Dates - Enhanced */}
-          <div className="bg-gradient-to-br from-primary/5 to-primary/10 rounded-xl p-4 space-y-4 border border-primary/10">
-            <h4 className="font-semibold flex items-center gap-2 text-sm">
-              <Calendar className="h-4 w-4 text-primary" />
-              Important Dates
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-              <div className="p-3 bg-white rounded-lg border border-primary/5">
-                <p className="text-muted-foreground text-xs font-medium mb-1">NOTIFICATION</p>
-                <p className="font-semibold">{formatDate(exam.notificationDate)}</p>
+          <div className="space-y-7 pb-2">
+            {detailError && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl bg-destructive/5 p-3 text-sm">
+                <span className="text-foreground">Some details could not be loaded.</span>
+                {onRetryDetail && (
+                  <Button type="button" variant="outline" size="sm" className="press min-h-11 shrink-0 gap-2" onClick={onRetryDetail}>
+                    <RefreshCw className="h-4 w-4" aria-hidden />
+                    Retry
+                  </Button>
+                )}
               </div>
-              <div className={cn(
-                "p-3 bg-white rounded-lg border",
-                isClosed ? "border-gray-200" : isClosing ? "border-amber-200 bg-amber-50" : "border-destructive/20 bg-destructive/5"
-              )}>
-                <p className={cn(
-                  "text-xs font-medium mb-1",
-                  isClosed ? "text-muted-foreground" : isClosing ? "text-amber-700" : "text-destructive"
-                )}>
-                  LAST DATE {isClosing && daysLeft && `(${daysLeft}d)`}
-                </p>
-                <p className={cn(
-                  "font-semibold",
-                  isClosed ? "text-muted-foreground" : isClosing ? "text-amber-700" : "text-destructive"
-                )}>
-                  {formatDateWithDay(exam.lastDate)}
-                </p>
+            )}
+
+            {exam.description?.trim() && (
+              <Section icon={Info} title="Overview">
+                <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">{exam.description}</p>
+              </Section>
+            )}
+
+            {exam.eligibility?.trim() && (
+              <Section icon={CheckCircle2} title="Eligibility">
+                <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-foreground/85">{exam.eligibility}</p>
+              </Section>
+            )}
+
+            {timeline.length > 0 && (
+              <Section icon={CalendarClock} title="Important dates">
+                <ol className="space-y-0">
+                  {timeline.map((t, i) => {
+                    const days = daysUntil(t.iso);
+                    const past = days !== null && days < 0;
+                    const isLast = t.key === "last";
+                    return (
+                      <li key={t.key} className="relative flex gap-3 pb-5 last:pb-0">
+                        {i < timeline.length - 1 && <span aria-hidden className="absolute left-[9px] top-5 h-full w-0.5 bg-border" />}
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "relative mt-1 h-5 w-5 shrink-0 rounded-full border-[3px] bg-background",
+                            past ? "border-muted-foreground/40" : isLast && !closed ? "border-primary bg-primary/20" : "border-primary",
+                          )}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm text-muted-foreground">{t.label}</p>
+                          <p className={cn("text-[15px] font-semibold", past ? "text-muted-foreground" : "text-foreground")}>{formatDateLong(t.iso)}</p>
+                          {isLast && deadline && !closed && <p className="text-sm font-medium text-foreground/80">{deadline.label}</p>}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </Section>
+            )}
+
+            {detailLoading && paperSections.length === 0 && docs.length === 0 && (
+              <div className="space-y-3" role="status" aria-label="Loading more details">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-16 w-full rounded-2xl" />
               </div>
-              <div className="p-3 bg-white rounded-lg border border-primary/5">
-                <p className="text-muted-foreground text-xs font-medium mb-1">EXAM DATE</p>
-                <p className="font-semibold">{formatDate(exam.examDate)}</p>
-              </div>
-            </div>
-          </div>
+            )}
 
-          {/* Description */}
-          <div className="space-y-2">
-            <h4 className="font-semibold text-sm">About Exam</h4>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              {exam.description}
-            </p>
-          </div>
-
-          {/* Eligibility */}
-          {exam.eligibility && (
-            <div className="space-y-2">
-              <h4 className="font-semibold flex items-center gap-2 text-sm">
-                <CheckCircle className="h-4 w-4 text-primary" />
-                Eligibility Criteria
-              </h4>
-              <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-                {exam.eligibility}
-              </p>
-            </div>
-          )}
-
-          <ExamDocumentsList documents={exam.documents ?? []} />
-
-          {/* Application Link */}
-          {exam.applyUrl && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-900">
-              <p className="font-medium mb-1">Official Website</p>
-              <a
-                href={exam.applyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-600 underline break-all text-xs"
-              >
-                {exam.applyUrl}
-              </a>
-            </div>
-          )}
-
-          {(() => {
-            const paper = exam.paper as ExamPaperDocument | undefined;
-            if (!paper?.sections?.length) return null;
-            return (
-              <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
-                <h4 className="font-semibold flex items-center gap-2 text-sm">
-                  <ListChecks className="h-4 w-4 text-primary" />
-                  Paper outline
-                </h4>
-                <p className="text-xs text-muted-foreground">
-                  Sections and question types defined by administrators (preview).
-                </p>
+            {paperSections.length > 0 && (
+              <Section icon={ListChecks} title="Syllabus and paper">
                 <div className="space-y-2">
-                  {paper.sections.map((sec) => (
-                    <Collapsible key={sec.id} defaultOpen={paper.sections.length <= 2} className="group">
-                      <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border bg-background px-3 py-2 text-left text-sm font-medium hover:bg-muted/50">
-                        <span className="truncate pr-2">{sec.title || "Untitled section"}</span>
-                        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+                  {paperSections.map((sec) => (
+                    <Collapsible key={sec.id} defaultOpen={paperSections.length <= 2} className="group">
+                      <CollapsibleTrigger className="press flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-border/60 bg-card px-4 text-left text-[15px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="min-w-0 flex-1 truncate">{sec.title || "Untitled section"}</span>
+                        <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" aria-hidden />
                       </CollapsibleTrigger>
-                      <CollapsibleContent className="pt-2 pl-1 space-y-2">
-                        {sec.description ? (
-                          <p className="text-xs text-muted-foreground px-2">{sec.description}</p>
-                        ) : null}
-                        <ul className="space-y-1.5 px-2 pb-2">
+                      <CollapsibleContent className="space-y-2 px-1 pt-3">
+                        {sec.description ? <p className="px-2 text-sm text-muted-foreground">{sec.description}</p> : null}
+                        <ul className="space-y-2 px-2 pb-1">
                           {(sec.questions ?? []).map((q) => (
-                            <li key={q.id} className="text-xs text-muted-foreground border-l-2 border-primary/30 pl-2">
-                              <span className="font-medium text-foreground/90">{q.type}</span>
-                              <span className="mx-1">·</span>
-                              <span>{q.prompt || "(No prompt)"}</span>
+                            <li key={q.id} className="border-l-2 border-primary/30 pl-3 text-sm leading-relaxed text-muted-foreground">
+                              <span className="font-medium text-foreground">{q.type}</span>
+                              <span className="mx-1.5" aria-hidden>·</span>
+                              <span>{q.prompt || "No prompt"}</span>
                             </li>
                           ))}
                         </ul>
@@ -257,88 +165,60 @@ export function ExamDetailDialog({ open, onOpenChange, exam }: ExamDetailDialogP
                     </Collapsible>
                   ))}
                 </div>
-              </div>
-            );
-          })()}
+              </Section>
+            )}
 
-          {/* Stats */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-muted/50 rounded-lg p-4 text-center">
-              <Clock className="h-5 w-5 mx-auto text-primary mb-2" />
-              <p className="text-xs text-muted-foreground mb-1">Time Left</p>
-              <p className="font-semibold text-sm">
-                {daysLeft !== null && daysLeft > 0 ? `${daysLeft} days` : "—"}
-              </p>
-            </div>
-            <div className="bg-muted/50 rounded-lg p-4 text-center">
-              <GraduationCap className="h-5 w-5 mx-auto text-primary mb-2" />
-              <p className="text-xs text-muted-foreground mb-1">Exam Type</p>
-              <p className="font-semibold text-sm capitalize">{exam.type}</p>
-            </div>
+            {docs.length > 0 && (
+              <Section icon={FileText} title="Documents">
+                <ExamDocumentsList documents={docs} />
+              </Section>
+            )}
           </div>
 
-          {/* Actions */}
-          <div className="space-y-2 pt-2">
-            <Button
-              className="w-full"
-              asChild
-              disabled={!exam.applyUrl || isClosed}
-              size="lg"
+          {/* Sticky action footer */}
+          <div className="sticky bottom-0 z-10 -mx-5 -mb-[calc(1.25rem+env(safe-area-inset-bottom))] flex items-center gap-2 border-t border-border/60 bg-background/95 px-5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-4">
+            {exam.applyUrl ? (
+              <Button asChild className="press h-12 min-w-0 flex-1 gap-2 text-base">
+                <a href={exam.applyUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-5 w-5 shrink-0" aria-hidden />
+                  <span className="truncate">{closed ? "Official website" : "Apply now"}</span>
+                </a>
+              </Button>
+            ) : (
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">No application link yet</p>
+            )}
+            <button
+              type="button"
+              aria-label={exam.saved ? "Remove from saved exams" : "Save exam"}
+              aria-pressed={exam.saved}
+              disabled={savePending}
+              onClick={() => toggleSave(exam)}
+              className={cn(footerIconBtn, exam.saved ? "border-primary bg-primary/10 text-primary" : "border-input bg-card text-foreground")}
             >
-              <a href={exam.applyUrl ?? "#"} target="_blank" rel="noopener noreferrer">
-                <ExternalLink className="h-4 w-4 mr-2" />
-                {isClosed ? "Applications Closed" : "Apply Now"}
-              </a>
-            </Button>
-
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                variant={exam.saved ? "default" : "outline"}
-                onClick={() => saveMutation.mutate()}
-                disabled={saveMutation.isPending}
-                className="w-full"
-              >
-                {saveMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <Bookmark className={cn("h-4 w-4 mr-2", exam.saved && "fill-current")} />
-                    {exam.saved ? "Saved" : "Save"}
-                  </>
-                )}
-              </Button>
-
-              <Button
-                variant={exam.alertEnabled ? "default" : "outline"}
-                onClick={() => alertMutation.mutate()}
-                disabled={alertMutation.isPending}
-                className="w-full"
-              >
-                {alertMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <Bell className={cn("h-4 w-4 mr-2", exam.alertEnabled && "fill-current")} />
-                    {exam.alertEnabled ? "Alert On" : "Alert"}
-                  </>
-                )}
-              </Button>
-            </div>
-
-            <Button variant="outline" className="w-full" onClick={() => setShareOpen(true)}>
-              <Share2 className="h-4 w-4 mr-2" />
-              Share
-            </Button>
+              {savePending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Bookmark className={cn("h-5 w-5", exam.saved && "fill-current")} />}
+            </button>
+            <button
+              type="button"
+              aria-label={exam.alertEnabled ? "Turn off deadline alert" : "Turn on deadline alert"}
+              aria-pressed={exam.alertEnabled}
+              disabled={alertPending}
+              onClick={() => toggleAlert(exam)}
+              className={cn(footerIconBtn, exam.alertEnabled ? "border-secondary bg-secondary/25 text-secondary-foreground" : "border-input bg-card text-foreground")}
+            >
+              {alertPending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Bell className={cn("h-5 w-5", exam.alertEnabled && "fill-current")} />}
+            </button>
+            <button
+              type="button"
+              aria-label="Share exam"
+              onClick={() => setShareOpen(true)}
+              className={cn(footerIconBtn, "border-input bg-card text-foreground")}
+            >
+              <Share2 className="h-5 w-5" />
+            </button>
           </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-    <ShareDialog
-      open={shareOpen}
-      onOpenChange={setShareOpen}
-      title={exam.title}
-      url={window.location.href}
-    />
+        </DialogContent>
+      </Dialog>
+      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} title={exam.title} url={shareUrl} />
     </>
   );
 }

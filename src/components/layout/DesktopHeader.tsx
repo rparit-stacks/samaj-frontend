@@ -60,8 +60,9 @@ export function DesktopHeader() {
       {/* Search */}
       <div className="flex-1 max-w-md">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden />
           <Input
+            aria-label="Search"
             placeholder="Search members, news, events..."
             className="pl-10 bg-muted/50 border-0 focus-visible:ring-1 focus-visible:ring-primary/50"
               value={searchValue}
@@ -83,7 +84,7 @@ export function DesktopHeader() {
         <Button
           variant="outline"
           size="sm"
-          className="hidden lg:flex"
+          className="press hidden lg:flex h-10"
           onClick={() => navigate("/feeds")}
         >
           + Create Post
@@ -93,12 +94,13 @@ export function DesktopHeader() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative"
+          className="press relative h-11 w-11"
+          aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
           onClick={() => navigate("/notifications")}
         >
           <Bell className="h-5 w-5" />
           {unread > 0 && (
-            <span className="absolute top-1 right-1 px-1 min-w-[16px] h-4 bg-emergency rounded-full text-[10px] flex items-center justify-center text-white">
+            <span className="absolute top-1 right-1 px-1 min-w-[18px] h-[18px] bg-emergency rounded-full text-[11px] font-bold leading-none flex items-center justify-center text-emergency-foreground ring-2 ring-background">
               {unread > 9 ? "9+" : unread}
             </span>
           )}
@@ -110,7 +112,7 @@ export function DesktopHeader() {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                className="flex items-center gap-2 px-2"
+                className="press flex h-11 items-center gap-2 px-2"
               >
                 <Avatar className="h-8 w-8">
                   {avatarUrl && <AvatarImage src={avatarUrl} alt={name} />}

@@ -126,6 +126,12 @@ const queryClient = new QueryClient({
         return failureCount < 2;
       },
       refetchOnReconnect: true,
+      // Every request costs 400+ ms on this backend (the database is ~66 ms away per query), so show
+      // already-fetched data for 30 s instead of refetching on every mount. Mutations still refresh
+      // their lists immediately (invalidateQueries ignores staleTime), and screens that poll set their own.
+      staleTime: 30_000,
+      // The Android WebView fires focus events constantly; refetching on each one just burns requests.
+      refetchOnWindowFocus: false,
     },
     mutations: {
       retry: false,

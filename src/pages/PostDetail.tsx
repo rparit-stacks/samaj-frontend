@@ -1,70 +1,95 @@
 import { useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useNavigate, useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SearchX } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft } from "lucide-react";
-import { PostCard } from "@/pages/Feeds";
+import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PostCard } from "@/components/feeds/PostCard";
+import { CommentThread } from "@/components/feeds/CommentThread";
+import { FeedPostSkeleton, CommentsSkeleton } from "@/components/feeds/PostCardSkeleton";
 import { ShareDialog } from "@/components/dialogs/ShareDialog";
 import { ReportContentDialog } from "@/components/dialogs/ReportContentDialog";
 import { buildShareUrl } from "@/lib/shareLinks";
+import { friendlyError } from "@/lib/errors";
 import { communityApi, type CommunityPost } from "@/lib/api";
 
 /**
- * Single post view. This is what a shared /posts/:id link resolves to —
- * without it every shared post landed on the 404 page.
+ * Single post view. This is what a shared /posts/:id link resolves to.
  */
 export default function PostDetail() {
   const { id } = useParams<{ id: string }>();
   const postId = id ? Number(id) : NaN;
+  const validId = Number.isFinite(postId);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [shareOpen, setShareOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const key = ["community", "post", postId];
 
-  const { data: post, isLoading, isError } = useQuery({
-    queryKey: ["community", "post", postId],
+  const q = useQuery({
+    queryKey: key,
     queryFn: () => communityApi.getById(postId),
-    enabled: Number.isFinite(postId),
+    enabled: validId,
+    staleTime: 15_000,
   });
+  const post = q.data;
 
-  const patch = (updated: CommunityPost) =>
-    queryClient.setQueryData(["community", "post", postId], updated);
+  const patch = (updated: CommunityPost) => queryClient.setQueryData(key, updated);
+
+  const notFound = !validId || (q.isError && friendlyError(q.error).kind === "notFound");
 
   return (
-    <AppLayout title="Post">
-      <div className="mx-auto max-w-lg">
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border/50 bg-background/95 px-2 py-2 backdrop-blur">
-          <Button asChild variant="ghost" size="icon" className="rounded-full">
-            <Link to="/feeds" aria-label="Back to feed">
-              <ChevronLeft className="h-5 w-5" />
-            </Link>
-          </Button>
-          <h1 className="text-base font-semibold">Post</h1>
-        </div>
-
-        {!Number.isFinite(postId) || isError ? (
-          <div className="px-6 py-20 text-center">
-            <p className="font-semibold">Post not available</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              It may have been deleted, or the link is incorrect.
-            </p>
-            <Button asChild variant="outline" className="mt-4 rounded-full">
-              <Link to="/feeds">Go to feed</Link>
-            </Button>
-          </div>
-        ) : isLoading || !post ? (
-          <div className="space-y-3 p-4">
-            <div className="h-10 w-2/3 animate-pulse rounded bg-muted" />
-            <div className="h-56 animate-pulse rounded-xl bg-muted" />
-          </div>
-        ) : (
-          <PostCard
-            post={post}
-            onLike={() => communityApi.toggleLike(post.id).then(patch)}
-            onSave={() => communityApi.toggleSave(post.id).then(patch)}
-            onShare={() => setShareOpen(true)}
-            onReport={() => setReportOpen(true)}
+    <AppLayout title="Post" pullToRefresh={validId ? async () => void (await q.refetch()) : undefined}>
+      <div className="mx-auto max-w-xl px-3 pb-6 pt-3">
+        {notFound ? (
+          <EmptyState
+            icon={<SearchX className="h-8 w-8 text-primary" />}
+            title="Post not available"
+            description="It may have been deleted, or the link is incorrect."
+            action={{ label: "Go to community", onClick: () => navigate("/feeds") }}
           />
+        ) : q.isLoading ? (
+          <div className="space-y-5" role="status" aria-label="Loading post">
+            <FeedPostSkeleton withMedia />
+            <div className="px-1">
+              <CommentsSkeleton />
+            </div>
+          </div>
+        ) : q.isError || !post ? (
+          <ErrorState error={q.error} onRetry={() => q.refetch()} retrying={q.isRefetching} />
+        ) : (
+          <>
+            <PostCard
+              variant="detail"
+              post={post}
+              onLike={(next) => communityApi.toggleLike(post.id, next).then(patch).then(() => undefined)}
+              onSave={(next) => communityApi.toggleSave(post.id, next).then(patch).then(() => undefined)}
+              onTagClick={(slug) => navigate(`/feeds?tag=${encodeURIComponent(slug)}`)}
+              onShare={() => setShareOpen(true)}
+              onReport={() => setReportOpen(true)}
+              onDelete={async () => {
+                await communityApi.remove(post.id);
+                void queryClient.invalidateQueries({ queryKey: ["community", "feed"] });
+                navigate("/feeds", { replace: true });
+              }}
+            />
+            <div className="mt-3 rounded-2xl border border-border/60 bg-card shadow-card">
+              <CommentThread
+                postId={post.id}
+                variant="page"
+                onCountDelta={(d) =>
+                  queryClient.setQueryData<CommunityPost>(key, (old) =>
+                    old ? { ...old, commentCount: Math.max(0, old.commentCount + d) } : old,
+                  )
+                }
+              />
+            </div>
+            <Button asChild variant="ghost" className="press mt-3 min-h-[44px] w-full text-muted-foreground">
+              <Link to="/feeds">Back to community</Link>
+            </Button>
+          </>
         )}
       </div>
 
@@ -76,17 +101,12 @@ export default function PostDetail() {
         onCopy={async () => {
           try {
             await communityApi.trackShare(postId);
-          } catch {
-            /* ignore */
+          } catch (err) {
+            console.warn("Could not record share", err);
           }
         }}
       />
-      <ReportContentDialog
-        open={reportOpen}
-        onOpenChange={setReportOpen}
-        contentType="post"
-        postId={Number.isFinite(postId) ? postId : null}
-      />
+      <ReportContentDialog open={reportOpen} onOpenChange={setReportOpen} contentType="post" postId={validId ? postId : null} />
     </AppLayout>
   );
 }
